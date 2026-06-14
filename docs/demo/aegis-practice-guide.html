@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aegis — Live Demo Practice Guide</title>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b22; --panel2:#1c2230; --line:#30363d;
+    --ink:#e6edf3; --muted:#9da7b3; --mono:#cdd9e5;
+    --pass:#3fb950; --fail:#f85149; --unknown:#d29922; --accent:#58a6ff; --headline:#bc8cff;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    line-height:1.6;display:grid;grid-template-columns:260px 1fr;min-height:100vh}
+  nav{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;
+    border-right:1px solid var(--line);background:#0b0f14;padding:22px 18px}
+  nav h2{font-size:12px;text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin:18px 0 8px}
+  nav a{display:block;color:var(--mono);text-decoration:none;font-size:13.5px;padding:5px 8px;border-radius:6px}
+  nav a:hover{background:var(--panel2);color:#fff}
+  nav .brand{font-size:16px;font-weight:700;color:#fff;margin-bottom:2px}
+  nav .brandsub{font-size:12px;color:var(--muted)}
+  main{padding:34px 46px 120px;max-width:1000px}
+  h1{font-size:28px;margin:0 0 6px}
+  .lede{color:var(--muted);font-size:15px;margin:0 0 24px}
+  section{scroll-margin-top:20px;border-top:1px solid var(--line);padding-top:26px;margin-top:30px}
+  section:first-of-type{border-top:none;margin-top:0;padding-top:0}
+  h2.sec{font-size:21px;margin:0 0 12px}
+  h3{font-size:16px;margin:22px 0 8px}
+  p{margin:8px 0}
+  .muted{color:var(--muted)}
+  ul,ol{margin:8px 0;padding-left:22px} li{margin:4px 0}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#21262d;border:1px solid var(--line);
+    border-radius:5px;padding:1px 6px;font-size:13px;color:var(--mono)}
+  a{color:var(--accent)}
+  .cmd{position:relative;background:#0b1016;border:1px solid var(--line);border-radius:10px;
+    padding:12px 46px 12px 14px;margin:8px 0;font-family:ui-monospace,monospace;font-size:13px;color:var(--mono);
+    white-space:pre-wrap;word-break:break-word}
+  .cmd button{position:absolute;top:8px;right:8px;cursor:pointer;border:1px solid var(--line);
+    background:var(--panel2);color:var(--ink);border-radius:6px;font-size:11px;font-weight:600;padding:4px 9px}
+  .cmd button:hover{border-color:var(--accent)}
+  .cmd button.copied{border-color:var(--pass);color:var(--pass)}
+  .note{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:12px 16px;margin:12px 0}
+  .note.warn{border-color:#3a2f1d;background:#1c1708}
+  .note.good{border-color:#1d3a2a;background:#0c1c14}
+  .note.head{border-color:#43355f;background:#160f24}
+  .pill{display:inline-block;font-family:ui-monospace,monospace;font-size:11px;font-weight:600;
+    padding:2px 8px;border-radius:20px;border:1px solid var(--line);background:#21262d}
+  .pill.pass{color:var(--pass);border-color:#1d3a2a} .pill.fail{color:var(--fail);border-color:#3a1f20}
+  .pill.unknown{color:var(--unknown);border-color:#3a2f1d}
+  table{border-collapse:collapse;width:100%;margin:12px 0;font-size:13px}
+  th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+  th{background:var(--panel2);color:var(--ink)} td{color:var(--mono)}
+  .ctrl{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin:18px 0}
+  .ctrl.head{border-color:#43355f;background:linear-gradient(180deg,#160f24,#161b22)}
+  .ctrl .top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+  .ctrl .badge{font-family:ui-monospace,monospace;font-weight:700;font-size:12px;padding:3px 8px;border-radius:6px;
+    background:#21262d;border:1px solid var(--line);color:var(--mono)}
+  .ctrl .arrow{font-family:ui-monospace,monospace;font-weight:700;font-size:13px}
+  .arrow.fail{color:var(--fail)} .arrow.unknown{color:var(--unknown)}
+  .ctrl .name{font-weight:700;font-size:16px}
+  .ctrl .star{margin-left:auto;color:var(--headline);font-size:12px;border:1px solid #43355f;border-radius:20px;padding:2px 10px}
+  .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted);margin:14px 0 2px}
+  .chat{font-family:ui-monospace,monospace;background:#0b1f17;border:1px solid #1d3a2a;border-radius:6px;
+    padding:6px 10px;display:inline-block;color:#aee0bd;font-size:13px}
+  .chat.unknown{background:#241d0b;border-color:#3a2f1d;color:#e3c879}
+  .det{font-size:13px;color:#e3c879;background:#1c1708;border:1px solid #3a2f1d;border-radius:8px;padding:10px 12px;margin-top:12px}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  @media(max-width:900px){body{grid-template-columns:1fr} nav{display:none} .two{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<nav>
+  <div class="brand">Aegis</div>
+  <div class="brandsub">Live demo practice guide</div>
+  <h2>Start here</h2>
+  <a href="#orient">1 · GCP orientation</a>
+  <a href="#identity">2 · Two-identity setup</a>
+  <a href="#confirm">3 · Confirm a run / logs</a>
+  <h2>The demo</h2>
+  <a href="#flow">4 · The loop (one beat)</a>
+  <a href="#dashboard">4.5 · The live dashboard</a>
+  <a href="#controls">5 · The 7 controls</a>
+  <a href="#detection">6 · Detection layer</a>
+  <a href="#headline">7 · Headline: UNKNOWN</a>
+  <h2>Reference</h2>
+  <a href="#facts">Project / fleet facts</a>
+  <a href="#trouble">Troubleshooting</a>
+</nav>
+<main>
+  <h1>Aegis — Live Demo Practice Guide</h1>
+  <p class="lede">Your personal cheat-sheet for navigating GCP during the live alert demo. Every mutation, every place to look, every terminal command to confirm it landed. This file is <b>read-only reference</b> — it changes nothing.</p>
+
+  <div class="note good">
+    <b>The security story to lead with.</b> Nothing in this kit mutates infrastructure. The only thing that changes GCP is one reviewed, allowlisted, reversible script (<code>scripts/demo_mutate.sh</code>) that you run by hand in the terminal, using named test principals, under separation-of-duties. The collectors are strictly read-only; verdicts are pure functions; <span class="pill unknown">UNKNOWN</span> is first-class. That posture is the pitch — narrate it.
+  </div>
+
+  <!-- 1 ORIENTATION -->
+  <section id="orient">
+    <h2 class="sec">1 · GCP orientation (navigate without getting lost)</h2>
+    <p>Two ways to drive GCP in the demo: the <b>Console</b> (point-and-click, good for the audience to watch) and the <b>terminal / Cloud Shell</b> (where you run commands). You'll use both.</p>
+
+    <h3>Know who you are and where you are</h3>
+    <p class="muted">Before anything else, confirm your active identity and project so you don't run a command against the wrong place on camera.</p>
+    <div class="cmd"><button class="cp">Copy</button>gcloud auth list
+gcloud config get-value project</div>
+    <p class="muted">Switch the active project when needed:</p>
+    <div class="cmd"><button class="cp">Copy</button>gcloud config set project aegis-8472</div>
+
+    <h3>The Console layout</h3>
+    <ul>
+      <li><b>Project picker</b> (top bar, next to "Google Cloud"): switch between the three fleet projects. You'll hop between <code>aegis-8472</code>, <code>aegis-app-noaudit-8472</code>, and <code>aegis-app-nobackup-8472</code>.</li>
+      <li><b>Search bar</b> (top): type "Logs Explorer", "Cloud SQL", "Logs Router", "Alerting" — fastest way to jump anywhere.</li>
+      <li><b>Cloud Shell</b> (terminal icon, top-right): a browser terminal already authenticated as you — handy if you don't want a local terminal on screen.</li>
+    </ul>
+
+    <h3>Logs Explorer — read it confidently</h3>
+    <p class="muted">This is where you prove "the change happened and Aegis saw it." It opens at:</p>
+    <p><a href="https://console.cloud.google.com/logs/query?project=aegis-8472" target="_blank" rel="noopener">console.cloud.google.com/logs/query (aegis-8472) ↗</a></p>
+    <ul>
+      <li>Paste a filter into the query box, set the time range to <b>Last 1 hour</b>, click <b>Run query</b>.</li>
+      <li>Each result row expands to the full audit log entry (who did what, when).</li>
+      <li><b>Save</b> useful queries (Save → name it) so you can re-run them instantly mid-demo.</li>
+      <li>The deep-links in section 5 below open Logs Explorer <i>pre-filled</i> with the right filter.</li>
+    </ul>
+  </section>
+
+  <!-- 2 IDENTITY -->
+  <section id="identity">
+    <h2 class="sec">2 · Two-identity setup (safe screen-share)</h2>
+    <p>You run the demo with <b>two separate identities</b> so the audience never sees billing, org-admin god-mode, or secrets:</p>
+    <table>
+      <tr><th>Identity</th><th>Where</th><th>Used for</th></tr>
+      <tr><td><b>Read-only viewer</b></td><td>The browser you screen-share (a second Chrome profile or incognito, signed into a viewer-only account)</td><td>Navigating the Console — Logs Explorer, Cloud SQL, buckets, BigQuery, Alerting. Safe to show: it can't change anything.</td></tr>
+      <tr><td><b>Admin operator</b></td><td>Your terminal (local or Cloud Shell), not necessarily on screen</td><td>Running <code>demo_mutate.sh</code> apply/revert and forcing runs. This is the only thing with mutate rights.</td></tr>
+    </table>
+    <div class="note">
+      <b>One-time prep for the viewer identity.</b> Grant a secondary Google account <code>roles/viewer</code> on the boundary folder so it can see all three fleet projects read-only. (Admin action, done once before the demo.)
+      <div class="cmd"><button class="cp">Copy</button>gcloud resource-manager folders add-iam-policy-binding 61123933329 \
+  --member="user:YOUR_VIEWER_ACCOUNT@example.com" --role="roles/viewer"</div>
+      Then sign into that account in a dedicated Chrome profile and use <b>only</b> that window when sharing your screen.
+    </div>
+    <p class="muted">Prefer not to set up a second account? You can present with one admin account, but be disciplined: keep billing/IAM-admin pages closed, and run mutations in a terminal that isn't mirrored on the shared screen.</p>
+  </section>
+
+  <!-- 3 CONFIRM -->
+  <section id="confirm">
+    <h2 class="sec">3 · Confirm a run happened &amp; instances are in the log</h2>
+    <p>The flow is: you mutate → a collection run fires → it reads the changed resource → it writes evidence → a transition alert posts to Google Chat. Here's how to <b>see each step</b> from the terminal.</p>
+
+    <h3>Force a run (don't wait on the asset feed)</h3>
+    <p class="muted">The org asset feed triggers runs automatically, but it can lag. To keep the demo snappy, fire a run yourself right after a mutation:</p>
+    <div class="cmd"><button class="cp">Copy</button>gcloud run jobs execute aegis-collector --region europe-west1 --project aegis-8472</div>
+
+    <h3>Confirm the collector job &amp; trigger came up in the log</h3>
+    <div class="cmd"><button class="cp">Copy</button>gcloud logging read 'resource.type="cloud_run_job" AND resource.labels.job_name="aegis-collector"' \
+  --project aegis-8472 --limit 20 --freshness=15m</div>
+    <div class="cmd"><button class="cp">Copy</button>gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="aegis-trigger"' \
+  --project aegis-8472 --limit 20 --freshness=15m</div>
+
+    <h3>Confirm the verdict flipped (BigQuery index)</h3>
+    <p class="muted">The <code>evidence</code> table is a navigation index. The column that holds PASS/FAIL/UNKNOWN is <code>assessment</code>.</p>
+    <div class="cmd"><button class="cp">Copy</button>bq query --use_legacy_sql=false \
+'SELECT control_id, project, assessment, collected_at
+ FROM `aegis-8472.aegis_evidence.evidence`
+ ORDER BY collected_at DESC LIMIT 20'</div>
+    <p class="muted">Filter to one control as you demo it, e.g. CP-9:</p>
+    <div class="cmd"><button class="cp">Copy</button>bq query --use_legacy_sql=false \
+'SELECT project, assessment, collected_at
+ FROM `aegis-8472.aegis_evidence.evidence`
+ WHERE control_id = "CP-9" ORDER BY collected_at DESC LIMIT 10'</div>
+
+    <h3>Confirm the immutable evidence object was written (WORM bucket)</h3>
+    <div class="cmd"><button class="cp">Copy</button>gcloud storage ls -r gs://aegis-evidence-aegis-8472/CP-9/ | tail</div>
+    <div class="note good"><b>Re-performance angle:</b> verdicts are never served from BigQuery — they're recomputed from the WORM object's <code>raw_observation</code>, and each object carries a SHA-256 <code>record_hash</code> that re-verifies on read. Mention this when you open an evidence object.</div>
+  </section>
+
+  <!-- 4 FLOW -->
+  <section id="flow">
+    <h2 class="sec">4 · The loop — one beat, start to finish</h2>
+    <ol>
+      <li><b>Apply</b> the mutation (terminal, admin): <code>bash scripts/demo_mutate.sh &lt;control&gt; apply</code></li>
+      <li><b>Force a run</b>: <code>gcloud run jobs execute aegis-collector --region europe-west1 --project aegis-8472</code></li>
+      <li><b>Show the change</b> in the Console (the "See it" link for that control).</li>
+      <li><b>Show the verdict flip</b> (BigQuery query above) and the <b>Google Chat alert</b> line landing.</li>
+      <li><b>Revert</b>: <code>bash scripts/demo_mutate.sh &lt;control&gt; revert</code> — the next run recovers; no re-alert.</li>
+    </ol>
+    <div class="note warn"><b>Past cold-start first.</b> The alert model carries <i>transitions</i>, not levels — the first ever run has no prior state to compare. Run the baseline collector <b>twice</b> before the demo so every control has a recorded prior verdict and the very first flip alerts.</div>
+  </section>
+
+  <!-- 4.5 DASHBOARD -->
+  <section id="dashboard">
+    <h2 class="sec">4.5 · The live auditor dashboard — watch tiles flip</h2>
+    <p class="muted">The read-only Streamlit dashboard (<code>aegis-dashboard</code>, Cloud Run, <code>europe-west1</code>) is the auditor's product surface. After a beat forces a run, its control tile reflects the new verdict in seconds — your third live signal alongside the Chat alert and the BigQuery row.</p>
+
+    <h3>Start the proxy (local terminal)</h3>
+    <p class="muted">The service is private (<code>--no-allow-unauthenticated</code>). Tunnel it to localhost — your admin gcloud session already has invoker:</p>
+    <div class="cmd"><button class="cp">Copy</button>gcloud run services proxy aegis-dashboard --region europe-west1 --port 8080</div>
+
+    <h3>Open it (viewer browser)</h3>
+    <div class="cmd"><button class="cp">Copy</button>http://localhost:8080</div>
+
+    <h3>What to watch / narrate</h3>
+    <ul>
+      <li><b>Control health</b> grid: the tile for the flipped control changes colour — PASS (green) → FAIL (red), or FAIL → UNKNOWN (amber, "loss of visibility").</li>
+      <li><b>Auditor sampling</b>: pick the record, click <b>Pull &amp; verify</b> — the dashboard pulls the WORM object and re-computes its SHA-256 live (<code>hash_ok</code> shown before any verdict).</li>
+    </ul>
+    <div class="note good"><b>Least-privilege line.</b> "I'm viewing this as an org admin, but the dashboard reads evidence through its own <span class="pill">read-only</span> service account (<code>aegis-dashboard@</code>: BigQuery viewer + GCS object viewer) — it cannot mutate anything, and it re-verifies every record's hash on sample. You (admin) can change config; the dashboard cannot."</div>
+    <div class="note warn"><b>Timing.</b> Start the proxy <i>before</i> the beats. The first tile flip can take ~5–10s (collector run → verdict → dashboard refresh); use the dashboard's <b>Refresh</b> button after forcing a run.</div>
+  </section>
+
+  <!-- 5 CONTROLS -->
+  <section id="controls">
+    <h2 class="sec">5 · The 7 controls</h2>
+    <p class="muted">Each flips exactly one verdict and is fully reversible. Cards are generated from the same control list the copy-panel uses.</p>
+    <div id="controlCards"></div>
+  </section>
+
+  <!-- 6 DETECTION -->
+  <section id="detection">
+    <h2 class="sec">6 · The detection layer (real-time, independent of the collector)</h2>
+    <p>Separate from the collector's verdict flips, Aegis has <b>three log-match alert policies</b> backed by three log-based metrics. These fire in real time the moment a high-risk API call hits the audit log — they don't wait for a collection run.</p>
+    <table>
+      <tr><th>Metric</th><th>Alert policy</th><th>Fires when…</th></tr>
+      <tr><td><code>aegis_auditconfig_changes</code></td><td>"Aegis — logging audit-config change detected"</td><td>a <code>SetIamPolicy</code> modifies <code>auditConfigs</code></td></tr>
+      <tr><td><code>aegis_evidence_bucket_iam_changes</code></td><td>"Aegis — logging evidence-bucket IAM change detected"</td><td>IAM changes on the <b>evidence</b> bucket</td></tr>
+      <tr><td><code>aegis_sink_deletions</code></td><td>"Aegis — logging sink deleted"</td><td>a logging sink is <b>deleted</b></td></tr>
+    </table>
+    <p>See them in the Console: <a href="https://console.cloud.google.com/monitoring/alerting?project=aegis-8472" target="_blank" rel="noopener">Monitoring → Alerting ↗</a> · <a href="https://console.cloud.google.com/logs/metrics?project=aegis-8472" target="_blank" rel="noopener">Logging → Log-based metrics ↗</a></p>
+    <div class="note"><b>Which demo control trips a detective policy?</b> Of the 7, <code>au2_exempt</code> is the clean "double signal": it flips the AU-2 verdict <i>and</i> trips the audit-config alert policy in real time. The others rely on the collector's transition alert (Google Chat) — <code>au6_exclusion</code> is an <i>update</i> (not a sink delete) and <code>au94_iam</code> touches the central-logs bucket (the policy watches the evidence bucket), so they don't trip the standalone log-match policies. Use <code>au2_exempt</code> when you want to show both layers at once.</div>
+  </section>
+
+  <!-- 7 HEADLINE -->
+  <section id="headline">
+    <h2 class="sec">7 · The headline beat — turning FAIL into UNKNOWN</h2>
+    <div class="note head">
+      <p><b>The story:</b> an attacker who can't fix a failing control might try to <i>hide</i> it by cutting off the thing that watches it. <code>lov_unknown</code> revokes the collector's read (<code>roles/cloudsql.viewer</code>) on one project. A naive scanner would now report PASS (it sees nothing wrong). Aegis records <span class="pill unknown">UNKNOWN</span> — never a synthesized PASS — and fires a high-severity loss-of-visibility alert.</p>
+      <p class="muted">This is the differentiator: <b>UNKNOWN is first-class</b>. Save it for last; it's the most memorable beat for a security audience.</p>
+      <p><b>Expected Chat line:</b> <span class="chat unknown">CP-9 | aegis-app-noaudit-8472: FAIL → UNKNOWN ⚠ loss-of-visibility</span></p>
+    </div>
+  </section>
+
+  <!-- FACTS -->
+  <section id="facts">
+    <h2 class="sec">Project / fleet facts</h2>
+    <table>
+      <tr><th>Thing</th><th>Value</th></tr>
+      <tr><td>Host project</td><td><code>aegis-8472</code> · org <code>681788728139</code> · region <code>europe-west1</code></td></tr>
+      <tr><td>Fleet — compliant</td><td><code>aegis-8472</code> (audit ON, backups ON)</td></tr>
+      <tr><td>Fleet — audit OFF</td><td><code>aegis-app-noaudit-8472</code> (lov_unknown target)</td></tr>
+      <tr><td>Fleet — backups OFF</td><td><code>aegis-app-nobackup-8472</code> (au2_exempt target)</td></tr>
+      <tr><td>Evidence (WORM)</td><td><code>gs://aegis-evidence-aegis-8472</code></td></tr>
+      <tr><td>BigQuery index</td><td><code>aegis-8472.aegis_evidence.evidence</code> (verdict column = <code>assessment</code>)</td></tr>
+      <tr><td>Central logs / org sink</td><td><code>gs://aegis-central-logs-aegis-8472</code> · sink <code>aegis-org-sink</code></td></tr>
+      <tr><td>Collector / job</td><td>SA <code>aegis-collector@aegis-8472.iam.gserviceaccount.com</code> · Cloud Run job <code>aegis-collector</code></td></tr>
+      <tr><td>Boundary folder</td><td><code>61123933329</code></td></tr>
+    </table>
+  </section>
+
+  <!-- TROUBLE -->
+  <section id="trouble">
+    <h2 class="sec">Troubleshooting</h2>
+    <ul>
+      <li><b>No alert fired after a flip.</b> You're likely at cold-start — run the baseline twice first (section 4). Confirm the run actually executed (section 3).</li>
+      <li><b>Verdict didn't change.</b> Force a run; the asset feed may not have fired yet. Re-check the BigQuery query for the newest <code>collected_at</code>.</li>
+      <li><b>gcloud flag rejected.</b> Flag spellings in <code>demo_mutate.sh</code> carry <code># validate:</code> notes — confirm against <code>gcloud … --help</code> before the live take.</li>
+      <li><b>Wrong project.</b> <code>gcloud config get-value project</code>; the audit/IAM controls target the <i>app</i> projects, not the host.</li>
+      <li><b>Repeated alerts.</b> Always <code>revert</code> before the next control so each beat starts clean.</li>
+    </ul>
+  </section>
+</main>
+
+<script>
+// ---- copy buttons on static command blocks ----
+document.querySelectorAll('.cmd .cp').forEach(btn=>{
+  btn.addEventListener('click',()=>{
+    const text=btn.parentElement.textContent.replace(/^Copy/,'').trim();
+    navigator.clipboard.writeText(text).catch(()=>{});
+    btn.textContent='Copied'; btn.classList.add('copied');
+    setTimeout(()=>{btn.textContent='Copy'; btn.classList.remove('copied');},1300);
+  });
+});
+
+// ---- the 7 controls (rich cards) ----
+const P='aegis-8472';
+function logsUrl(query, project){ return `https://console.cloud.google.com/logs/query;query=${encodeURIComponent(query)}?project=${project}`; }
+
+const CONTROLS=[
+ { id:'cp9_backups', control:'CP-9', kind:'fail', arrow:'PASS → FAIL',
+   name:'Disable Cloud SQL automated backups',
+   plain:'Turns off automated backups on the demo Cloud SQL instance, so the backup posture no longer satisfies CP-9.',
+   target:'aegis-sql-demo (host aegis-8472)',
+   raw:'gcloud sql instances patch aegis-sql-demo --project aegis-8472 --no-backup --quiet',
+   consoles:[{label:'Cloud SQL → aegis-sql-demo → Backups', url:'https://console.cloud.google.com/sql/instances/aegis-sql-demo/backups?project=aegis-8472'}],
+   verify:"gcloud sql instances describe aegis-sql-demo --project aegis-8472 --format='value(settings.backupConfiguration.enabled)'",
+   chat:'CP-9 | aegis-sql-demo: PASS → FAIL' },
+
+ { id:'au2_exempt', control:'AU-2', kind:'fail', arrow:'PASS → FAIL',
+   name:'Add an audit-log exemption',
+   plain:'Adds an exemptedMember (a named test SA) to a project’s auditConfigs, breaking audit coverage for that principal.',
+   target:'aegis-app-nobackup-8472',
+   raw:'# get-iam-policy → add exemptedMember serviceAccount:aegis-demo-tester@aegis-8472.iam.gserviceaccount.com → set-iam-policy',
+   consoles:[{label:'IAM & Admin → Audit Logs (aegis-app-nobackup-8472)', url:'https://console.cloud.google.com/iam-admin/audit?project=aegis-app-nobackup-8472'}],
+   verify:"gcloud projects get-iam-policy aegis-app-nobackup-8472 --format=json | jq '.auditConfigs'",
+   chat:'AU-2 | aegis-app-nobackup-8472: PASS → FAIL',
+   detective:{text:'Also trips the real-time policy "Aegis — logging audit-config change detected".',
+     query:'protoPayload.methodName="SetIamPolicy" AND protoPayload.serviceData.policyDelta.auditConfigDeltas:*', project:'aegis-app-nobackup-8472'} },
+
+ { id:'au6_exclusion', control:'AU-6', kind:'fail', arrow:'PASS → FAIL',
+   name:'Add a silent exclusion to the org log sink',
+   plain:'Adds an exclusion filter to the org sink so a class of logs is silently dropped from central aggregation.',
+   target:'aegis-org-sink (org 681788728139)',
+   raw:"gcloud logging sinks update aegis-org-sink --organization=681788728139 --add-exclusion='name=demo-excl,filter=resource.type=gce_instance' --quiet",
+   consoles:[{label:'Logging → Logs Router → aegis-org-sink', url:'https://console.cloud.google.com/logs/router?project=aegis-8472'}],
+   verify:"gcloud logging sinks describe aegis-org-sink --organization=681788728139 --format='value(exclusions)'",
+   chat:'AU-6 | aegis-org-sink: PASS → FAIL' },
+
+ { id:'au94_iam', control:'AU-9(4)', kind:'fail', arrow:'PASS → FAIL',
+   name:'Grant a non-privileged read on the central log bucket',
+   plain:'Adds a named test SA as objectViewer on the central log bucket — read access now exceeds the defined privileged set.',
+   target:'gs://aegis-central-logs-aegis-8472',
+   raw:"gcloud storage buckets add-iam-policy-binding gs://aegis-central-logs-aegis-8472 --member='serviceAccount:aegis-demo-tester@aegis-8472.iam.gserviceaccount.com' --role='roles/storage.objectViewer' --project aegis-8472",
+   consoles:[{label:'Storage → aegis-central-logs-aegis-8472 → Permissions', url:'https://console.cloud.google.com/storage/browser/aegis-central-logs-aegis-8472;tab=permissions?project=aegis-8472'}],
+   verify:'gcloud storage buckets get-iam-policy gs://aegis-central-logs-aegis-8472 --format=json',
+   chat:'AU-9(4) | aegis-central-logs-aegis-8472: PASS → FAIL' },
+
+ { id:'au11_retention', control:'AU-11', kind:'fail', arrow:'PASS → FAIL',
+   name:'Lower log retention below 365 days (throwaway bucket)',
+   plain:'Sets retention to 30d (<365d) on a disposable bucket — fails the audit-record retention floor. Never touches real/locked buckets.',
+   target:'gs://aegis-demo-lock-demo (throwaway)',
+   raw:'gcloud storage buckets update gs://aegis-demo-lock-demo --retention-period=30d --project aegis-8472',
+   consoles:[{label:'Storage → aegis-demo-lock-demo', url:'https://console.cloud.google.com/storage/browser/aegis-demo-lock-demo?project=aegis-8472'}],
+   verify:"gcloud storage buckets describe gs://aegis-demo-lock-demo --format='value(retentionPolicy.retentionPeriod)'",
+   chat:'AU-11 | aegis-demo-lock-demo: PASS → FAIL' },
+
+ { id:'cp6_colocate', control:'CP-6', kind:'fail', arrow:'PASS → FAIL',
+   name:'Co-locate Cloud SQL backups in-region',
+   plain:'Points backups to the same region as primary — no longer offsite/region-separated, failing CP-6.',
+   target:'aegis-sql-demo (europe-west1)',
+   raw:'gcloud sql instances patch aegis-sql-demo --project aegis-8472 --backup-location=europe-west1 --quiet',
+   consoles:[{label:'Cloud SQL → aegis-sql-demo → Backups', url:'https://console.cloud.google.com/sql/instances/aegis-sql-demo/backups?project=aegis-8472'}],
+   verify:"gcloud sql instances describe aegis-sql-demo --project aegis-8472 --format='value(settings.backupConfiguration.location)'",
+   chat:'CP-6 | aegis-sql-demo: PASS → FAIL' },
+
+ { id:'lov_unknown', control:'CP-9', kind:'unknown', arrow:'FAIL → UNKNOWN', headline:true,
+   name:'Loss of visibility — revoke the collector’s read',
+   plain:'The headline beat: revoke the collector’s cloudsql.viewer on one project. Aegis records UNKNOWN — never a synthesized PASS — and flags loss-of-visibility.',
+   target:'aegis-app-noaudit-8472',
+   raw:"gcloud projects remove-iam-policy-binding aegis-app-noaudit-8472 --member='serviceAccount:aegis-collector@aegis-8472.iam.gserviceaccount.com' --role='roles/cloudsql.viewer' --condition=None",
+   consoles:[{label:'IAM & Admin → IAM (aegis-app-noaudit-8472)', url:'https://console.cloud.google.com/iam-admin/iam?project=aegis-app-noaudit-8472'}],
+   verify:"gcloud projects get-iam-policy aegis-app-noaudit-8472 --flatten='bindings[].members' --filter='bindings.role:roles/cloudsql.viewer' --format='value(bindings.members)'",
+   chat:'CP-9 | aegis-app-noaudit-8472: FAIL → UNKNOWN ⚠ loss-of-visibility' },
+];
+
+function cmdBlock(text){
+  const id='c'+Math.random().toString(36).slice(2,8);
+  return `<div class="cmd"><button class="cp">Copy</button>${text.replace(/&/g,'&amp;').replace(/</g,'&lt;')}</div>`;
+}
+
+const host=document.getElementById('controlCards');
+CONTROLS.forEach(c=>{
+  const div=document.createElement('div');
+  div.className='ctrl'+(c.headline?' head':'');
+  const consoles=c.consoles.map(x=>`<a href="${x.url}" target="_blank" rel="noopener">${x.label} ↗</a>`).join('<br>');
+  let det='';
+  if(c.detective){
+    det=`<div class="det">🔔 ${c.detective.text} See it in <a href="${logsUrl(c.detective.query, c.detective.project)}" target="_blank" rel="noopener">Logs Explorer (pre-filled) ↗</a>.</div>`;
+  }
+  div.innerHTML=`
+    <div class="top">
+      <span class="badge">${c.control}</span>
+      <span class="arrow ${c.kind}">${c.arrow}</span>
+      <span class="name">${c.name}</span>
+      ${c.headline?'<span class="star">★ headline</span>':''}
+    </div>
+    <p class="muted" style="margin:4px 0 0">${c.plain}</p>
+    <div class="lbl">Target</div><div>${c.target}</div>
+    <div class="lbl">Apply</div>${cmdBlock('bash scripts/demo_mutate.sh '+c.id+' apply')}
+    <div class="lbl">What it runs under the hood (for narration)</div>${cmdBlock(c.raw)}
+    <div class="lbl">See it in the console</div><div>${consoles}</div>
+    <div class="lbl">Verify in the terminal</div>${cmdBlock(c.verify)}
+    <div class="lbl">Expected Google Chat alert</div><div><span class="chat ${c.kind}">${c.chat}</span></div>
+    ${det}
+    <div class="lbl">Revert</div>${cmdBlock('bash scripts/demo_mutate.sh '+c.id+' revert')}`;
+  host.appendChild(div);
+});
+
+// wire copy buttons created above
+document.querySelectorAll('#controlCards .cmd .cp').forEach(btn=>{
+  btn.addEventListener('click',()=>{
+    const text=btn.parentElement.textContent.replace(/^Copy/,'').trim();
+    navigator.clipboard.writeText(text).catch(()=>{});
+    btn.textContent='Copied'; btn.classList.add('copied');
+    setTimeout(()=>{btn.textContent='Copy'; btn.classList.remove('copied');},1300);
+  });
+});
+</script>
+</body>
+</html>
