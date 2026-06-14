@@ -9,6 +9,47 @@ via the `ai-build-log` skill. **No secrets or non-public data ever appears here.
 
 ---
 
+### 2026-06-13 — Pass 3.5: Control Coverage Assurance (an honest, meaningful baseline)
+- **Tool(s):** Claude Code (read-only audit sub-agents + the matrix; git worktree) + `gcloud`.
+- **Where:** Closed the gap between the deployed run's results and reality — the non-PASS results
+  were mostly **false-negatives + coverage gaps**, not real findings. `verdict/engine.py` (AU-9(4)
+  system-principal tuning), `collectors/backup_restore.py` (SQL-freshness bug, disk CP-9 via the
+  snapshot-schedule policy, disk freshness, restore-record from GCS), `collectors/audit_logging.py`
+  (AU-9(3) re-performance self-check + CM-5 prevention reads), and the idempotent infra scripts
+  (`bootstrap_run_iam.sh` custom `aegis.bucketAuditor` role + `orgpolicy.policyViewer`;
+  `bootstrap_backup_targets.sh` cross-region backup location for CP-6; `restore_harness.sh` uploads
+  the restore record to `gs://…/_restore/latest.json` for the deployed job to ingest).
+- **Diagnosed from the immutable evidence, not a guess:** the deployed job's CP-9 freshness records
+  were UNKNOWN. Rather than speculate, AI **pulled the actual WORM evidence object** and read its
+  `raw_observation.detail` → `'Resource' object has no attribute 'list'` (`AttributeError`). Root
+  cause: the sqladmin **v1beta4** API exposes backup runs as `backupRuns()`, not `backups()` — the
+  collector called the wrong collection, so every freshness read became a (correct, by contract)
+  loss-of-visibility UNKNOWN. One-line fix, confirmed against the live discovery doc.
+- **Validated / corrected:**
+  - **AU-9(4) false-negative confirmed by reading live IAM:** the central-bucket members carry a
+    `:aegis-8472` project suffix and include the legitimate org log-sink writer
+    `service-org-*@gcp-sa-logging`, while the privileged set listed bare `projectOwner/Editor/Viewer`
+    → everything looked like a broad grant. Fixed by classifying project basic roles + Google-managed
+    service agents as system-privileged **in the pure verdict** (humans / `allUsers` / unknown SAs
+    still FAIL — existing contract rows stay green); the collector passes the project-scoped aegis SAs.
+  - **UNKNOWN-is-safe by design:** the new CM-5 (IAM-Deny + Org-Policy) and AU-9(3) (sample a WORM
+    object, recompute its SHA-256, compare, read the lock state) reads can't manufacture a false PASS
+    — any failed/misshaped API read maps to UNKNOWN, so a wrong API call degrades to honest blindness,
+    never compliance. 110 deterministic tests + ruff green; ran the infra scripts live (custom role
+    created with exactly 4 read perms, bindings applied, CP-6 backup location set to `eu`).
+  - **Kept the baseline honest, not flattering:** the central log bucket stays **unlocked** so AU-11
+    reads the truthful "365d but not immutable" FAIL; the evidence bucket's lock state drives AU-9(3)
+    on its real value (locking is one-way, so it's a surfaced decision, not a silent default).
+- **Risk mitigated:** *AI "fixing" a red result by making the check pass.* Every change here was
+  pulled toward **truth, not green** — false-negatives fixed *and* a real config gap (CP-6) closed,
+  while genuine gaps (AU-11 unlocked, CM-5 none-configured) are surfaced as honest FAILs rather than
+  tuned away. The verdicts stayed pure; coverage grew; nothing was rationalized into a PASS.
+- **Keep / improve:** *Keep* — diagnosing from the immutable evidence record + the read-only
+  coverage-audit sub-agents against the matrix. *Improve* — the IAM-Deny read parent encoding is
+  best-effort (org-policy read carries CM-5); fold a tiered-RPO label in if disk vs SQL RPOs diverge.
+
+---
+
 ### 2026-06-13 — Pass 3: Deploy automation (collection runs continuously IN GCP)
 - **Tool(s):** Claude Code + `gcloud`/`gh`; GitHub Actions (keyless CD).
 - **Where:** Made collection run in GCP instead of from the laptop: a scheduled **Cloud Run Job**

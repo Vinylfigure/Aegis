@@ -120,20 +120,56 @@ def data_access(raw: dict) -> Verdict:
     return "FAIL", "eligible store has Data Access logging off — label cannot exempt"
 
 
+def _is_system_principal(member: str) -> bool:
+    """True for non-human, platform-managed principals that legitimately hold
+    access to the log/evidence buckets: GCP project basic roles and Google-managed
+    service agents (incl. the org log-sink writer ``service-org-*@gcp-sa-logging``).
+
+    A human (``user:``/``group:``/``domain:``) or ``allUsers``/``allAuthenticatedUsers``
+    is NEVER a system principal — those are the broad grants AU-9(4) must catch. Pure
+    string classification (no I/O) so the verdict stays recomputable.
+    """
+    if member in ("allUsers", "allAuthenticatedUsers"):
+        return False
+    # Project basic roles expand to expected platform principals, not a broad grant.
+    if member.startswith(("projectOwner:", "projectEditor:", "projectViewer:")):
+        return True
+    if member.startswith("serviceAccount:"):
+        email = member.split(":", 1)[1]
+        if email.endswith(".gserviceaccount.com") and (
+            # Google-managed service agents: service-<n>@gcp-sa-*, *@cloudservices, *@system
+            email.startswith("service-")
+            or "gcp-sa-" in email
+            or email.endswith("@cloudservices.gserviceaccount.com")
+            or email.endswith("@system.gserviceaccount.com")
+        ):
+            return True
+    return False
+
+
 def au_9_4(raw: dict) -> Verdict:
-    """AU-9(4): access to logs restricted to a privileged subset."""
+    """AU-9(4): access to logs restricted to a privileged subset.
+
+    Privileged = the explicit ``privileged_set`` (e.g. the aegis runtime SAs the
+    collector passes) UNION the platform-managed system principals
+    (``_is_system_principal``). Any remaining member — a human, ``allUsers``, or an
+    unrecognized service account — is a broad grant → FAIL.
+    """
     if _is_error(raw):
         return _unknown(raw)
     # A failed IAM read must NOT look like an empty (compliant) member set —
     # loss of visibility is UNKNOWN, never PASS (PRD edge-case 4).
     if raw.get("iam_error") or raw.get("members") is None:
         return "UNKNOWN", f"IAM read failed ({raw.get('iam_error')}) — never PASS"
-    members = set(raw.get("members", []))
     privileged = set(raw.get("privileged_set", []))
-    extras = members - privileged
+    extras = sorted(
+        m
+        for m in raw.get("members", [])
+        if m not in privileged and not _is_system_principal(m)
+    )
     if not extras:
         return "PASS", "read access ⊆ privileged set"
-    return "FAIL", f"broad grant: {sorted(extras)}"
+    return "FAIL", f"broad grant: {extras}"
 
 
 def au_5_2(raw: dict) -> Verdict:

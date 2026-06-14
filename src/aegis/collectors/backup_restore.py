@@ -74,7 +74,11 @@ def _latest_backup_age_h(sql, project: str, instance: str):
     visibility), never a synthesized PASS — so it returns an error dict the caller propagates.
     """
     try:
-        items = sql.backups().list(project=project, instance=instance).execute().get("items", [])
+        # sqladmin v1beta4 exposes backup runs via backupRuns() (NOT backups(), which
+        # has no .list and raised AttributeError → false UNKNOWN on the deployed job).
+        items = (
+            sql.backupRuns().list(project=project, instance=instance).execute().get("items", [])
+        )
     except Exception as exc:  # noqa: BLE001 — API error → UNKNOWN, never silent PASS
         return _err(exc)
     done = [b for b in items if b.get("status") == "SUCCESSFUL" and b.get("endTime")]
@@ -168,6 +172,59 @@ def _one_sql_instance(config, run_id, sql, inst) -> list[EvidenceRecord]:
 # --- Compute disks -----------------------------------------------------------
 
 
+def _resolve_policy_retention(compute, policy_url: str) -> dict:
+    """Resolve a snapshot-schedule resource policy → retained-copies + cadence.
+
+    A scheduled snapshot policy IS the disk's backup posture: ``maxRetentionDays``
+    is the number of retained stored copies and the schedule frequency is the
+    cadence. Raises on API failure so the caller maps it to an UNKNOWN CP-9 record
+    (loss of visibility on copy count, never a synthesized PASS).
+    """
+    parts = policy_url.rstrip("/").split("/")
+    name = parts[-1]
+    region = parts[parts.index("regions") + 1] if "regions" in parts else ""
+    proj = parts[parts.index("projects") + 1] if "projects" in parts else ""
+    pol = (
+        compute.resourcePolicies()
+        .get(project=proj, region=region, resourcePolicy=name)
+        .execute()
+    )
+    ssp = pol.get("snapshotSchedulePolicy", {}) or {}
+    retained = (ssp.get("retentionPolicy", {}) or {}).get("maxRetentionDays", 0)
+    sched = ssp.get("schedule", {}) or {}
+    cadence = (
+        "daily" if "dailySchedule" in sched
+        else "hourly" if "hourlySchedule" in sched
+        else "weekly" if "weeklySchedule" in sched
+        else ""
+    )
+    return {"max_retention_days": retained, "schedule": cadence}
+
+
+def _snapshot_age_index(compute, project: str):
+    """Map disk-name → age-in-hours of its most recent snapshot (float).
+
+    Returns ``(index, None)`` on success or ``(None, err)`` on an API failure so disk
+    freshness becomes UNKNOWN rather than a synthesized stale/fresh verdict.
+    """
+    try:
+        snaps = compute.snapshots().list(project=project).execute().get("items", [])
+    except Exception as exc:  # noqa: BLE001 — API error → freshness UNKNOWN, never PASS
+        return None, _err(exc)
+    newest: dict[str, datetime] = {}
+    for s in snaps:
+        src = s.get("sourceDisk", "")
+        ts = s.get("creationTimestamp")
+        name = src.rsplit("/", 1)[-1] if src else ""
+        if not name or not ts:
+            continue
+        when = datetime.fromisoformat(ts).astimezone(timezone.utc)
+        if name not in newest or when > newest[name]:
+            newest[name] = when
+    now = datetime.now(timezone.utc)
+    return {n: (now - w).total_seconds() / 3600.0 for n, w in newest.items()}, None
+
+
 def _collect_disks(config, run_id, compute) -> list[EvidenceRecord]:
     project = config.project
     records: list[EvidenceRecord] = []
@@ -180,13 +237,17 @@ def _collect_disks(config, run_id, compute) -> list[EvidenceRecord]:
                   "compute.disks.aggregatedList", _err(exc), "enrollment")
         ]
 
+    # Resolve the latest-snapshot age per disk once (loss of visibility → UNKNOWN).
+    snap_age, snap_err = _snapshot_age_index(compute, project)
+
     for scope, payload in agg.items():
         for disk in payload.get("disks", []):
             try:
                 name = disk.get("name", "?")
                 zone = (disk.get("zone", "") or scope).rsplit("/", 1)[-1]
                 res = Resource(project, zone, "compute.Disk", name)
-                has_schedule = bool(disk.get("resourcePolicies"))
+                policies = disk.get("resourcePolicies") or []
+                has_schedule = bool(policies)
                 ref = ["FedRAMP-High:CP-9", "SOC2:A1.2"]
 
                 records.append(_make(config, run_id, "CP-9", ref, res,
@@ -194,11 +255,34 @@ def _collect_disks(config, run_id, compute) -> list[EvidenceRecord]:
                                      {"type": "compute.Disk",
                                       "backup_config": "on" if has_schedule else "none"},
                                      "enrollment"))
-                cp9 = {"retained_copies": 1 if has_schedule else 0, "online": 0,
-                       "schedule": "daily" if has_schedule else "",
-                       "automated": has_schedule, "pitr": False, "dest": zone}
+
+                # CP-9 posture: resolve the snapshot-schedule policy for retained copies.
+                if has_schedule:
+                    try:
+                        pr = _resolve_policy_retention(compute, policies[0])
+                        cp9 = {"retained_copies": pr["max_retention_days"], "online": 1,
+                               "schedule": pr["schedule"], "automated": True,
+                               "pitr": False, "dest": zone}
+                    except Exception as exc:  # noqa: BLE001 — policy unreadable → UNKNOWN
+                        cp9 = _err(exc)
+                else:
+                    cp9 = {"retained_copies": 0, "online": 0, "schedule": "",
+                           "automated": False, "pitr": False, "dest": zone}
                 records.append(_make(config, run_id, "CP-9", ref, res,
-                                     "compute.disks.aggregatedList", cp9, "CP-9"))
+                                     "compute.resourcePolicies.get", cp9, "CP-9"))
+
+                # Freshness: latest-snapshot age vs RPO (only for enrolled/scheduled disks).
+                if has_schedule:
+                    if snap_err is not None:
+                        fresh = snap_err
+                    else:
+                        age = snap_age.get(name, float("inf"))
+                        fresh = {"last_backup_age_h": age, "rpo_h": RPO_HOURS,
+                                 "pitr": False, "binlog_current": False}
+                    records.append(_make(config, run_id, "CP-9",
+                                         ["FedRAMP-High:CP-9", "FedRAMP-High:CP-6(2)"],
+                                         res, "compute.snapshots.list", fresh,
+                                         "CP-9:freshness"))
             except Exception as exc:  # noqa: BLE001 — one disk failing → UNKNOWN, never drop
                 records.append(_make(config, run_id, "CP-9", ["FedRAMP-High:CP-9"],
                                      Resource(project, "global", "compute.Disk",
@@ -210,14 +294,33 @@ def _collect_disks(config, run_id, compute) -> list[EvidenceRecord]:
 # --- Restore record (CP-9(2)) ------------------------------------------------
 
 
+def _load_restore_record(src: str) -> dict:
+    """Read the pre-run restore record from a ``gs://`` URI or a local path.
+
+    The deployed Cloud Run Job has no local /tmp record, so the default source is
+    ``gs://<evidence-bucket>/_restore/latest.json`` (written by the restore harness);
+    ``AEGIS_RESTORE_RECORD`` overrides it with either a gs:// URI or a local path. Any
+    failure → an error dict so CP-9(2) is UNKNOWN, never a synthesized PASS.
+    """
+    try:
+        if src.startswith("gs://"):
+            from google.cloud import storage  # lazy: not needed for unit tests
+
+            bucket, _, blob_name = src[len("gs://"):].partition("/")
+            data = storage.Client().bucket(bucket).blob(blob_name).download_as_bytes()
+            return json.loads(data)
+        with open(src) as fh:
+            return json.load(fh)
+    except Exception:  # noqa: BLE001 — no pre-run restore record → UNKNOWN, never PASS
+        return {"error": "no_restore_record"}
+
+
 def _restore_record(config, run_id, restore_record: dict | None) -> list[EvidenceRecord]:
     if restore_record is None:
-        path = os.environ.get("AEGIS_RESTORE_RECORD", "/tmp/aegis_restore_record.json")
-        try:
-            with open(path) as fh:
-                restore_record = json.load(fh)
-        except Exception:  # noqa: BLE001 — no pre-run restore record → UNKNOWN, never PASS
-            restore_record = {"error": "no_restore_record"}
+        src = os.environ.get(
+            "AEGIS_RESTORE_RECORD", f"gs://{config.evidence_bucket}/_restore/latest.json"
+        )
+        restore_record = _load_restore_record(src)
     res = Resource(config.project, config.region or "global", "restore_test",
                    restore_record.get("src_instance", "aegis-sql-demo"))
     return [_make(config, run_id, "CP-9(2)", ["FedRAMP-High:CP-9(2)", "SOC2:A1.3"],
