@@ -47,6 +47,26 @@ CASES = [
     ),
     ("completeness", {"cai": 42, "list_api": 41}, "FAIL"),
     ("enrollment", {"type": "sqladmin.Instance", "backup_config": "none"}, "FINDING"),
+    # data_access (AU-2/CC7.2/C1.1)
+    ("data_access", {"eligible": True, "data_read": True, "data_write": True}, "PASS"),
+    ("data_access", {"eligible": True, "data_read": True, "data_write": False}, "FAIL"),
+    ("data_access", {"status_code": 403}, "UNKNOWN"),
+    # AU-9(4) access restricted to privileged subset
+    ("AU-9(4)", {"members": ["user:a"], "privileged_set": ["user:a", "user:b"]}, "PASS"),
+    ("AU-9(4)", {"members": ["user:a", "user:x"], "privileged_set": ["user:a"]}, "FAIL"),
+    ("AU-9(4)", {"status_code": 403}, "UNKNOWN"),
+    # AU-5(2) real-time logging-failure alert
+    ("AU-5(2)", {"alert_policy_present": True, "routes": True}, "PASS"),
+    ("AU-5(2)", {"alert_policy_present": True, "routes": False}, "FAIL"),
+    ("AU-5(2)", {"status_code": 403}, "UNKNOWN"),
+    # detection_rule (SI-4/CA-7/AU-6(5))
+    ("detection_rule", {"present": ["sinks.delete", "setIamPolicy"], "required": ["sinks.delete"]}, "PASS"),
+    ("detection_rule", {"present": ["sinks.delete"], "required": ["sinks.delete", "setIamPolicy"]}, "FAIL"),
+    ("detection_rule", {"status_code": 403}, "UNKNOWN"),
+    # prevention (CM-5/AC-6(9))
+    ("prevention", {"deny_policy_present": True, "breakglass_monitored": True}, "PASS"),
+    ("prevention", {"deny_policy_present": True, "breakglass_monitored": False}, "FAIL"),
+    ("prevention", {"status_code": 403}, "UNKNOWN"),
 ]
 
 
@@ -59,6 +79,19 @@ def test_verdict_example(key, raw, expected):
 
 def test_unknown_never_passes_on_any_control():
     """PRD edge-case 4: loss of read access must never look like compliance."""
-    for key in ("AU-2", "AU-11", "SC-28(1)", "AU-9(3)", "sink", "CP-9", "completeness"):
+    for key in (
+        "AU-2",
+        "AU-11",
+        "SC-28(1)",
+        "AU-9(3)",
+        "sink",
+        "CP-9",
+        "completeness",
+        "data_access",
+        "AU-9(4)",
+        "AU-5(2)",
+        "detection_rule",
+        "prevention",
+    ):
         assessment, _ = verdict_for(key, {"error": "PermissionDenied"})
         assert assessment == "UNKNOWN", f"{key} returned {assessment} on a read error"
