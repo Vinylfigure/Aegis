@@ -8,15 +8,65 @@ Run states (PRD §2): `complete` (0 unaccounted), `incomplete` (≥1 unaccounted
 run FAIL + alert), `partial` (finished with N UNKNOWN → alert, counts against
 completeness). A run is never silently successful.
 
-STUB: orchestration only; the count-disagreement verdict already exists as
-`aegis.verdict.engine.completeness` and is tested in `tests/verdict/`.
+Everything here is PURE (no I/O, no clock, no GCP) so it is importable and
+testable without the google-cloud SDKs.
 """
 
 from __future__ import annotations
 
-from aegis.schema import ReconciliationRecord
+from aegis.schema import ReconciliationRecord, RunDigestRecord, run_digest
 
 
-def reconcile(run_id: str, cai_count: int, list_api_count: int,
-              coverage_boundary: list[str]) -> ReconciliationRecord:
-    raise NotImplementedError("two-source reconciliation orchestration — implemented later")
+def run_state(unaccounted: int, unknown_count: int) -> str:
+    """Map completeness counts to a run state (pure).
+
+    `incomplete` if any resource is unaccounted for (population gap → run FAIL);
+    else `partial` if any verdict is UNKNOWN (finished but with lost visibility);
+    else `complete`.
+    """
+    if unaccounted > 0:
+        return "incomplete"
+    if unknown_count > 0:
+        return "partial"
+    return "complete"
+
+
+def reconcile(
+    run_id: str,
+    cai_count: int,
+    list_api_count: int,
+    coverage_boundary: list[str],
+    unenrolled_findings: list[dict] | None = None,
+) -> ReconciliationRecord:
+    """Reconcile the two independent populations into a ReconciliationRecord (pure).
+
+    delta = absolute disagreement between the sources; extracted_count = the
+    conservative minimum of the two (a record only counts once both sources see
+    it). A non-zero delta is a named completeness gap.
+    """
+    return ReconciliationRecord(
+        run_id=run_id,
+        population_by_source={"cai": cai_count, "list_api": list_api_count},
+        extracted_count=min(cai_count, list_api_count),
+        delta=abs(cai_count - list_api_count),
+        coverage_boundary=list(coverage_boundary),
+        unenrolled_findings=list(unenrolled_findings or []),
+    )
+
+
+def build_run_digest(
+    run_id: str,
+    record_hashes: list[str],
+    prev_run_digest: str = "",
+) -> RunDigestRecord:
+    """Build the per-run integrity digest, chaining the prior run (pure).
+
+    Delegates the hash to `schema.run_digest` (sorted hashes; parallel
+    collection has no order) so the digest re-performs exactly at read time.
+    """
+    return RunDigestRecord(
+        run_id=run_id,
+        run_digest=run_digest(record_hashes, prev_run_digest),
+        prev_run_digest=prev_run_digest,
+        record_count=len(record_hashes),
+    )
