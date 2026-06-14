@@ -119,8 +119,18 @@ if [[ "$CUR_PARENT_ID" == "$FOLDER_ID" ]]; then
   echo "      ${PROJECT} already parented to folders/${FOLDER_ID} — skipping move."
 else
   echo "      moving ${PROJECT} -> folders/${FOLDER_ID}..."
-  # `projects move` is in the beta track (not GA in current gcloud) — use `gcloud beta`.
-  gcloud beta projects move "$PROJECT" --folder="$FOLDER_ID" --quiet
+  # `projects move` is in the beta track (not GA in current gcloud). BEST-EFFORT: moving
+  # the host needs resourcemanager.projects.move, which organizationAdmin does NOT include.
+  # If denied, the host stays under the org and is included in the fleet via the explicit
+  # AEGIS_PROJECTS list (the plan's documented fallback) — so we WARN and continue rather
+  # than fail the whole fleet bootstrap. The folder still holds B/C for the folder-level
+  # collector read; per-project collection is driven by AEGIS_PROJECTS, not folder parentage.
+  if gcloud beta projects move "$PROJECT" --folder="$FOLDER_ID" --quiet 2>/dev/null; then
+    echo "      moved ${PROJECT} into the folder."
+  else
+    echo "  ! WARN: could not move ${PROJECT} (needs resourcemanager.projects.move). Leaving it" >&2
+    echo "          under the org; include it in the fleet via AEGIS_PROJECTS=${PROJECT},... ." >&2
+  fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -295,9 +305,11 @@ cat <<EOF
                     Cloud SQL ${SQL_C} (--no-backup), Compute disk ${DISK_C} (no snapshot schedule)
   Collector folder IAM : cloudsql.viewer, compute.viewer, iam.securityReviewer, orgpolicy.policyViewer
 
-  >>> Set this so deployed runs collect the whole fleet:
+  >>> Set these so deployed runs collect the whole fleet:
         AEGIS_BOUNDARY_FOLDER=${FOLDER_ID}
-      (wire it into .github/workflows/deploy.yml env: and the collector --set-env-vars)
+        AEGIS_PROJECTS=${PROJECT},${PROJECT_B},${PROJECT_C}
+      (AEGIS_PROJECTS guarantees the host is collected even if it was not moved into the
+       folder; wire both into .github/workflows/deploy.yml env: + the collector --set-env-vars)
 
 # REVERSIBLE: move the host back out with
 #   gcloud projects move ${PROJECT} --organization=${ORG_ID}
