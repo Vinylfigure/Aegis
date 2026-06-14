@@ -70,6 +70,19 @@ FLEET_APIS=(
 )
 
 # ---------------------------------------------------------------------------
+# Operator create-rights. resourcemanager.organizationAdmin (which the operator holds)
+# can MANAGE org IAM but does NOT itself include folders.create / projects.create —
+# those live in folderCreator / projectCreator. Self-grant them at the org so this
+# script can provision the fleet (idempotent; reversible — remove the bindings to undo).
+# The operator already holds billing.admin, so it can link the new projects to billing.
+OPERATOR="${AEGIS_FLEET_OPERATOR:-$(gcloud config get-value account 2>/dev/null)}"
+echo "[0/6] Ensure operator ${OPERATOR} can create folders/projects (org ${ORG_ID})..."
+for ROLE in roles/resourcemanager.folderCreator roles/resourcemanager.projectCreator; do
+  gcloud organizations add-iam-policy-binding "$ORG_ID" \
+    --member="user:${OPERATOR}" --role="$ROLE" --condition=None >/dev/null
+done
+
+# ---------------------------------------------------------------------------
 echo "[1/6] Boundary folder '${FOLDER_NAME}' under org ${ORG_ID} (idempotent)..."
 # Describe-then-create: look the folder up by display name first; only create if absent.
 # validate: `gcloud resource-manager folders list --organization=... --filter=...`
