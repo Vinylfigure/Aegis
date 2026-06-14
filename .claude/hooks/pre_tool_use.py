@@ -23,6 +23,7 @@ ALLOWLISTED_SCRIPTS = (
     "scripts/bootstrap_cicd.sh",
     "scripts/bootstrap_org.sh",
     "scripts/bootstrap_targets.sh",
+    "scripts/bootstrap_backup_targets.sh",
     "scripts/restore_harness.sh",
 )
 
