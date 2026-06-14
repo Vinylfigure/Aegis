@@ -46,11 +46,15 @@ jobs:
           docker push "${IMAGE}:${GITHUB_SHA}"
           docker push "${IMAGE}:latest"
 
-      - name: Smoke deploy — Cloud Run Job
+      - name: Deploy collector — Cloud Run Job (runs as the least-privilege collector SA)
         run: |
-          gcloud run jobs deploy aegis-smoke \
+          gcloud run jobs deploy aegis-collector \
             --image "${IMAGE}:${GITHUB_SHA}" \
-            --region "${REGION}" --project "${PROJECT}"
+            --region "${REGION}" --project "${PROJECT}" \
+            --service-account "aegis-collector@${PROJECT}.iam.gserviceaccount.com" \
+            --command python --args=-m,aegis.run \
+            --max-retries 1 --task-timeout 900 \
+            --set-env-vars "AEGIS_PROJECT=${PROJECT},AEGIS_ORG_ID=000000000000,AEGIS_REGION=${REGION},AEGIS_EVIDENCE_BUCKET=aegis-evidence-${PROJECT},AEGIS_DATASET=aegis_evidence,AEGIS_TOPIC=aegis-runs"
 
-      - name: Execute smoke job (prove keyless deploy works end-to-end)
-        run: gcloud run jobs execute aegis-smoke --region "${REGION}" --project "${PROJECT}" --wait
+      - name: Execute collector once (prove collection runs IN GCP, keyless)
+        run: gcloud run jobs execute aegis-collector --region "${REGION}" --project "${PROJECT}" --wait

@@ -9,6 +9,27 @@ via the `ai-build-log` skill. **No secrets or non-public data ever appears here.
 
 ---
 
+### 2026-06-13 — Pass 3: Deploy automation (collection runs continuously IN GCP)
+- **Tool(s):** Claude Code + `gcloud`/`gh`; GitHub Actions (keyless CD).
+- **Where:** Made collection run in GCP instead of from the laptop: a scheduled **Cloud Run Job**
+  `aegis-collector` (command `python -m aegis.run`) running as the **least-privilege
+  `aegis-collector` SA** (runtime SoD), deployed by `deploy.yml` via WIF/OIDC; `bootstrap_run_iam.sh`
+  (collector SA → bigquery.dataEditor/jobUser + pubsub.publisher; scheduler SA → run.invoker);
+  `bootstrap_scheduler.sh` (Cloud Scheduler hourly floor + CAI feed → Pub/Sub).
+- **Validated / corrected:** the collector SA already had read viewers + write-once to the evidence
+  bucket but was missing the *write* roles the runtime needs (BQ insert + the prior-state BQ query
+  in `run._load_prev_state`, and Pub/Sub publish) — granted exactly those, nothing broader. Verified
+  the deployed job runs as the collector SA (not the developer's ADC).
+- **Risk mitigated:** *over-privileging the runtime / running prod under a human's broad ADC.* The
+  job runs as a narrowly-scoped SA (read viewers + BQ index + topic publish + write-once bucket),
+  proving the runtime Separation-of-Duties the PRD describes — the collector still cannot weaken its
+  own evidence store.
+- **Keep / improve:** *Keep* — least-privilege runtime SA + keyless deploy. *Improve* — wire the
+  CAI-feed→Pub/Sub event trigger (needs a small subscriber that calls `jobs.run`); scope the
+  scheduler SA's run.invoker to the specific job after first deploy.
+
+---
+
 ### 2026-06-13 — Pass 2: Collector 2 (Backup & Restore) incl. live Cloud SQL restore
 - **Tool(s):** Claude Code orchestrating 3 parallel isolated-worktree sub-agents (verdicts /
   backup-target infra / restore harness) + a `verifier` sub-agent; `gcloud`/`bq` for the live run.
