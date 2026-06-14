@@ -299,6 +299,16 @@ def _collect_disks(config, run_id, compute, name_filter: str = "",
                                          ["FedRAMP-High:CP-9", "FedRAMP-High:CP-6(2)"],
                                          res, "compute.snapshots.list", fresh,
                                          "CP-9:freshness"))
+
+                # Encryption (CP-9(8)) — snapshots inherit disk encryption, so the
+                # disk key type is the correct evidence surface. Mirrors the SQL
+                # CP-9(8) raw shape; emitted for every disk (parity with Cloud SQL).
+                cmek = bool((disk.get("diskEncryptionKey") or {}).get("kmsKeyName"))
+                enc = {"kms": "customer-managed" if cmek else "google-managed",
+                       "fips_validated": True, "required_cmek": False}
+                records.append(_make(config, run_id, "CP-9(8)",
+                                     ["FedRAMP-High:CP-9(8)", "FedRAMP-High:SC-28"],
+                                     res, "compute.disks.aggregatedList", enc, "CP-9(8)"))
             except Exception as exc:  # noqa: BLE001 — one disk failing → UNKNOWN, never drop
                 records.append(_make(config, run_id, "CP-9", ["FedRAMP-High:CP-9"],
                                      Resource(project, "global", "compute.Disk",

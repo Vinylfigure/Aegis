@@ -17,18 +17,53 @@ from __future__ import annotations
 from aegis.schema import ReconciliationRecord, RunDigestRecord, run_digest
 
 
-def run_state(unaccounted: int, unknown_count: int) -> str:
+def run_state(unaccounted: int, unknown_count: int, population_gaps: int = 0) -> str:
     """Map completeness counts to a run state (pure).
 
-    `incomplete` if any resource is unaccounted for (population gap → run FAIL);
-    else `partial` if any verdict is UNKNOWN (finished but with lost visibility);
-    else `complete`.
+    `incomplete` if any resource is unaccounted for (two-source delta) OR any
+    project/region in the boundary produced no record (`population_gaps` > 0) —
+    either is a population gap → run FAIL. Else `partial` if any verdict is UNKNOWN
+    (finished but with lost visibility); else `complete`.
     """
-    if unaccounted > 0:
+    if unaccounted > 0 or population_gaps > 0:
         return "incomplete"
     if unknown_count > 0:
         return "partial"
     return "complete"
+
+
+def population_findings(
+    projects: list[str],
+    covered_projects: set[str],
+    expected_pairs: set[tuple[str, str]],
+    covered_pairs: set[tuple[str, str]],
+    *,
+    scoped: bool,
+) -> tuple[list[dict], int]:
+    """Per-project and per-(project×region) completeness gaps (pure).
+
+    Returns ``(findings, population_gaps)``. A fleet project that produced no record
+    is a `project_uncovered` finding; a boundary (project, region) that produced no
+    record is a `region_uncovered` finding — both are population gaps → run FAIL.
+
+    On a SCOPED event run, completeness is NOT asserted at all: a narrowed subset
+    covers a single changed asset and must never be read as org-wide completeness
+    (the hourly full sweep remains that proof). Both project and region gaps are
+    therefore suppressed when `scoped` is True.
+    """
+    if scoped:
+        return [], 0
+    uncovered_projects = sorted(set(projects) - covered_projects)
+    findings: list[dict] = [
+        {"finding": "project_uncovered", "project": p} for p in uncovered_projects
+    ]
+    uncovered_pairs = sorted(expected_pairs - covered_pairs)
+    findings += [
+        {"finding": "region_uncovered", "project": p, "region": rg}
+        for p, rg in uncovered_pairs
+    ]
+    gaps = len(uncovered_projects) + len(uncovered_pairs)
+    return findings, gaps
 
 
 def reconcile(

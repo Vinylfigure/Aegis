@@ -8,9 +8,11 @@ from types import SimpleNamespace
 
 from aegis.discovery import (
     DiscoveredResource,
+    data_access_eligible_projects,
     enumerate_org,
     list_api_count,
     project_ids,
+    project_regions,
 )
 
 
@@ -27,7 +29,7 @@ class _FakeCai:
         for r in self._resources:
             yield SimpleNamespace(
                 project=f"projects/{r['project']}", location=r.get("location", "global"),
-                asset_type=r["asset_type"], name=r["name"])
+                asset_type=r["asset_type"], name=r["name"], labels=r.get("labels", {}))
 
     def list_assets(self, request):
         self.list_parent = request["parent"]
@@ -89,3 +91,50 @@ def test_list_api_count_folder_scope_passthrough(monkeypatch):
     n = list_api_count("folders/456", client=cai)
     assert cai.list_parent == "folders/456"
     assert n == len(_RES)
+
+
+# --- project × region completeness denominator -------------------------------
+
+def test_project_regions_distinct_excludes_global():
+    resources = [
+        DiscoveredResource("p1", "europe-west1", "sqladmin.googleapis.com/Instance", "a"),
+        DiscoveredResource("p1", "europe-west1", "compute.googleapis.com/Disk", "b"),  # dup pair
+        DiscoveredResource("p1", "us-central1", "storage.googleapis.com/Bucket", "c"),
+        DiscoveredResource("p2", "global", "cloudresourcemanager.googleapis.com/Project", "d"),
+        DiscoveredResource("", "europe-west1", "t", "e"),  # empty project dropped
+    ]
+    assert project_regions(resources) == {
+        ("p1", "europe-west1"),
+        ("p1", "us-central1"),
+    }
+
+
+# --- label-driven Data Access eligibility (Assumption 3) ---------------------
+
+def test_data_access_eligible_only_regulated_data_stores():
+    resources = [
+        # regulated SQL → its project is eligible
+        DiscoveredResource("p1", "europe-west1", "sqladmin.googleapis.com/Instance",
+                           "sql-1", {"data-classification": "regulated"}),
+        # unlabelled SQL → not eligible
+        DiscoveredResource("p2", "europe-west1", "sqladmin.googleapis.com/Instance", "sql-2"),
+        # regulated label but NOT a data store (a bucket) → does not make p3 eligible
+        DiscoveredResource("p3", "us-central1", "storage.googleapis.com/Bucket",
+                           "bkt", {"data-classification": "regulated"}),
+        # wrong label value → not eligible
+        DiscoveredResource("p4", "europe-west1", "sqladmin.googleapis.com/Instance",
+                           "sql-4", {"data-classification": "public"}),
+    ]
+    assert data_access_eligible_projects(resources) == {"p1"}
+
+
+def test_labels_parsed_from_cai():
+    cai = _FakeCai([
+        {"project": "p1", "location": "europe-west1",
+         "asset_type": "sqladmin.googleapis.com/Instance",
+         "name": "//sqladmin.googleapis.com/instances/sql-1",
+         "labels": {"data-classification": "regulated"}},
+    ])
+    resources = enumerate_org("123", client=cai)
+    assert resources[0].labels == {"data-classification": "regulated"}
+    assert data_access_eligible_projects(resources) == {"p1"}

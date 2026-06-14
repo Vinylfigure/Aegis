@@ -17,6 +17,7 @@
 # Usage: bash scripts/demo_mutate.sh <control> apply|revert
 #   controls: cp9_backups au2_exempt au6_exclusion au94_iam
 #             au11_retention cp6_colocate lov_unknown
+#             cp9_disk new_resource new_resource_disk
 set -euo pipefail
 
 PROJECT="${AEGIS_PROJECT:-aegis-8472}"          # host project
@@ -43,6 +44,19 @@ COLLECTOR_EMAIL="${AEGIS_COLLECTOR_EMAIL:-aegis-collector@${PROJECT}.iam.gservic
 DEMO_LOCK_SUFFIX="${AEGIS_DEMO_LOCK_SUFFIX:-demo}"
 DEMO_LOCK_BUCKET="${AEGIS_DEMO_LOCK_BUCKET:-aegis-demo-lock-${DEMO_LOCK_SUFFIX}}"
 
+# Compute-disk live beat (cp9_disk): detach/attach the snapshot schedule on the host disk.
+ZONE="${AEGIS_ZONE:-europe-west1-b}"
+DEMO_DISK="${AEGIS_DEMO_DISK:-aegis-disk-demo}"
+SNAP_POLICY="${AEGIS_SNAP_POLICY:-aegis-snap-sched}"
+
+# Auto-enrollment beats (new_resource / new_resource_disk): create a NON-compliant
+# resource in a fleet APP project so the CAI feed auto-enrolls + alerts; revert DELETES it.
+NEW_RES_PROJECT="${AEGIS_DEMO_NEW_PROJECT:-${AEGIS_PROJECT_C:-aegis-app-nobackup-8472}}"
+NEW_SQL="${AEGIS_DEMO_NEW_SQL:-aegis-demo-newsql}"
+NEW_DISK="${AEGIS_DEMO_NEW_DISK:-aegis-demo-newdisk}"
+SQL_DBVER="${AEGIS_DEMO_SQL_DBVER:-POSTGRES_15}"
+SQL_TIER="${AEGIS_DEMO_SQL_TIER:-db-f1-micro}"
+
 TMPDIR_POLICY="${TMPDIR:-/tmp}"
 
 usage() {
@@ -58,6 +72,12 @@ Controls (each flips exactly one verdict; apply + revert):
   cp6_colocate    CP-6 PASS->FAIL : co-locate ${FLEET_SQL} backups in-region (europe-west1)
   lov_unknown     FAIL->UNKNOWN  : revoke collector SA cloudsql.viewer on ${LOV_PROJECT}
                                    (the "attacker turns FAIL into UNKNOWN" beat)
+  cp9_disk        CP-9 PASS->FINDING : detach snapshot policy ${SNAP_POLICY} from disk ${DEMO_DISK}
+                                   (Compute parity — the alert pipeline covers disks too)
+  new_resource    auto-enroll FAIL : create --no-backup Cloud SQL ${NEW_SQL} in ${NEW_RES_PROJECT}
+                                   (CAI feed auto-enrolls it; revert DELETES it; ~minutes)
+  new_resource_disk auto-enroll FINDING : create unscheduled disk ${NEW_DISK} in ${NEW_RES_PROJECT}
+                                   (fast on-camera auto-enroll beat; revert DELETES it)
 USAGE
   exit 2
 }
@@ -226,14 +246,83 @@ do_lov_unknown() {
   fi
 }
 
+# ---------------------------------------------------------------------------
+# cp9_disk — detach/attach the snapshot-schedule policy on the host Compute disk
+# (CP-9 enrollment PASS -> FINDING). Proves the alert pipeline covers COMPUTE, not
+# just Cloud SQL. Reversible: revert re-attaches the same named policy.
+# ---------------------------------------------------------------------------
+do_cp9_disk() {
+  if [[ "$ACTION" == "apply" ]]; then
+    echo "[cp9_disk] apply: detaching snapshot policy ${SNAP_POLICY} from ${DEMO_DISK} -> CP-9 FINDING..."
+    # validate: `gcloud compute disks remove-resource-policies <d> --resource-policies=<p>`
+    gcloud compute disks remove-resource-policies "$DEMO_DISK" \
+      --zone="$ZONE" --project "$PROJECT" --resource-policies="$SNAP_POLICY" --quiet
+  else
+    echo "[cp9_disk] revert: re-attaching snapshot policy ${SNAP_POLICY} to ${DEMO_DISK}..."
+    # validate: `gcloud compute disks add-resource-policies <d> --resource-policies=<p>`
+    gcloud compute disks add-resource-policies "$DEMO_DISK" \
+      --zone="$ZONE" --project "$PROJECT" --resource-policies="$SNAP_POLICY" --quiet
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# new_resource — CREATE a non-compliant Cloud SQL instance in a fleet app project
+# (no record yet -> CAI feed auto-enrolls -> scoped run records CP-9 FAIL + alert).
+# revert DELETES it. Proves "a new resource is automatically picked up and evidenced."
+# NOTE: SQL create/delete takes a few MINUTES — start it early; the disk beat below is
+# the fast on-camera one.
+# ---------------------------------------------------------------------------
+do_new_resource() {
+  if [[ "$ACTION" == "apply" ]]; then
+    if gcloud sql instances describe "$NEW_SQL" --project "$NEW_RES_PROJECT" >/dev/null 2>&1; then
+      echo "[new_resource] ${NEW_SQL} already exists in ${NEW_RES_PROJECT} — skipping create."
+      return
+    fi
+    echo "[new_resource] apply: creating --no-backup Cloud SQL ${NEW_SQL} in ${NEW_RES_PROJECT} (auto-enroll -> CP-9 FAIL)..."
+    gcloud sql instances create "$NEW_SQL" \
+      --project "$NEW_RES_PROJECT" \
+      --database-version="$SQL_DBVER" --tier="$SQL_TIER" --region="$REGION" \
+      --availability-type=zonal --storage-size=10GB --storage-type=SSD \
+      --no-backup --root-password="$(openssl rand -base64 24)" --quiet
+  else
+    echo "[new_resource] revert: deleting Cloud SQL ${NEW_SQL} from ${NEW_RES_PROJECT}..."
+    gcloud sql instances delete "$NEW_SQL" --project "$NEW_RES_PROJECT" --quiet || \
+      echo "  (already absent)"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# new_resource_disk — CREATE a Compute disk with NO snapshot schedule in a fleet app
+# project (auto-enroll -> CP-9 enrollment FINDING + alert). revert DELETES it. The FAST
+# on-camera auto-enrollment beat (disk create/delete is seconds, not minutes).
+# ---------------------------------------------------------------------------
+do_new_resource_disk() {
+  if [[ "$ACTION" == "apply" ]]; then
+    if gcloud compute disks describe "$NEW_DISK" --zone="$ZONE" --project "$NEW_RES_PROJECT" >/dev/null 2>&1; then
+      echo "[new_resource_disk] ${NEW_DISK} already exists in ${NEW_RES_PROJECT} — skipping create."
+      return
+    fi
+    echo "[new_resource_disk] apply: creating unscheduled Compute disk ${NEW_DISK} in ${NEW_RES_PROJECT} (auto-enroll -> CP-9 FINDING)..."
+    gcloud compute disks create "$NEW_DISK" \
+      --project "$NEW_RES_PROJECT" --zone="$ZONE" --size=10GB --type=pd-standard
+  else
+    echo "[new_resource_disk] revert: deleting Compute disk ${NEW_DISK} from ${NEW_RES_PROJECT}..."
+    gcloud compute disks delete "$NEW_DISK" --zone="$ZONE" --project "$NEW_RES_PROJECT" --quiet || \
+      echo "  (already absent)"
+  fi
+}
+
 case "$CONTROL" in
-  cp9_backups)    do_cp9_backups ;;
-  au2_exempt)     do_au2_exempt ;;
-  au6_exclusion)  do_au6_exclusion ;;
-  au94_iam)       do_au94_iam ;;
-  au11_retention) do_au11_retention ;;
-  cp6_colocate)   do_cp6_colocate ;;
-  lov_unknown)    do_lov_unknown ;;
+  cp9_backups)       do_cp9_backups ;;
+  au2_exempt)        do_au2_exempt ;;
+  au6_exclusion)     do_au6_exclusion ;;
+  au94_iam)          do_au94_iam ;;
+  au11_retention)    do_au11_retention ;;
+  cp6_colocate)      do_cp6_colocate ;;
+  lov_unknown)       do_lov_unknown ;;
+  cp9_disk)          do_cp9_disk ;;
+  new_resource)      do_new_resource ;;
+  new_resource_disk) do_new_resource_disk ;;
   *) echo "ERROR: unknown control '${CONTROL}'." >&2; usage ;;
 esac
 

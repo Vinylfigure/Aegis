@@ -276,6 +276,7 @@ def _collect_project(
     cl: dict,
     project: str,
     region: str,
+    data_access_eligible: set[str] | None = None,
 ) -> list[EvidenceRecord]:
     """Per-PROJECT audit config: AU-2, data_access, CM-5, AU-5(2), SI-4.
 
@@ -298,7 +299,11 @@ def _collect_project(
     )
     if "error" not in ac:
         lt = ac.get("_log_types", [])
-        da_raw = {"eligible": True, "data_read": "DATA_READ" in lt,
+        # Eligibility is label-driven (Assumption 3): a project is in scope for Data
+        # Access logging iff it holds a regulated-labelled data store. Unlabelled →
+        # out of scope (the verdict returns PASS for eligible:False).
+        da_raw = {"eligible": project in (data_access_eligible or set()),
+                  "data_read": "DATA_READ" in lt,
                   "data_write": "DATA_WRITE" in lt}
     else:
         da_raw = {"error": ac["error"]}
@@ -372,6 +377,7 @@ def collect(
     clients: dict | None = None,
     scope: dict | None = None,
     projects: list[str] | None = None,
+    data_access_eligible: set[str] | None = None,
 ) -> list[EvidenceRecord]:
     """Collect Collector-1 evidence across the project fleet (read-only).
 
@@ -400,6 +406,10 @@ def collect(
     region = config.region or "global"
     central = f"aegis-central-logs-{project}"
     fleet = projects or [project]
+    # Back-compat: callers that don't supply eligibility (single-project tests) keep
+    # today's behaviour — the host project is eligible. Fleet callers pass the real
+    # label-derived set (possibly empty → nothing eligible).
+    eligible = data_access_eligible if data_access_eligible is not None else {project}
     records: list[EvidenceRecord] = []
 
     def res(rtype: str, rid: str, rregion: str = region) -> Resource:
@@ -449,7 +459,7 @@ def collect(
     if want(_PROJECT):
         for proj in fleet:
             try:
-                records += _collect_project(config, run_id, cl, proj, region)
+                records += _collect_project(config, run_id, cl, proj, region, eligible)
             except Exception as exc:  # noqa: BLE001 — one project failing → its records UNKNOWN
                 records += _project_unknowns(config, run_id, proj, region, exc)
 
