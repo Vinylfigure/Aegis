@@ -236,19 +236,29 @@ def cp_9_freshness(raw: dict) -> Verdict:
 
 
 def cp_9_2_restore(raw: dict) -> Verdict:
-    """CP-9(2): sampled test restore + integrity invariant within SLA."""
+    """CP-9(2): sampled test restore + integrity invariant within SLA.
+
+    The integrity invariant is a row-count comparison (a seeded table) of the
+    source vs the restored instance. If the row-count could NOT be reliably
+    verified (e.g. the Cloud SQL Auth Proxy / seed path was unavailable, so the
+    harness emits `row_count_unverified` or omits `row_count_match`), the restore
+    is UNKNOWN — never a PASS synthesized from the weaker "db-present" check.
+    Loss of verification ≠ compliance (PRD edge-case 4).
+    """
     if _is_error(raw):
         return _unknown(raw)
     ok = raw.get("restore") == "success" or raw.get("restore_success")
-    match = raw.get("row_count_match")
     within_sla = raw.get("elapsed_within_sla", raw.get("elapsed_lt_sla"))
-    if ok and match and within_sla:
-        return "PASS", "sampled restore + integrity invariant"
+    match = raw.get("row_count_match")
     if not ok:
         return "FAIL", "restore did not succeed"
+    if not within_sla:
+        return "FAIL", "restore exceeded SLA"
+    if raw.get("row_count_unverified") or match is None:
+        return "UNKNOWN", "restore succeeded but row-count integrity unverified — never PASS"
     if not match:
         return "FAIL", "restore integrity invariant failed (row-count mismatch)"
-    return "FAIL", "restore exceeded SLA"
+    return "PASS", "sampled restore + integrity invariant (row-count)"
 
 
 def backup_retention(raw: dict) -> Verdict:

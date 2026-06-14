@@ -28,6 +28,7 @@ ALLOWLISTED_SCRIPTS = (
     "scripts/bootstrap_run_iam.sh",
     "scripts/bootstrap_scheduler.sh",
     "scripts/lock_evidence_bucket.sh",
+    "scripts/bootstrap_trigger.sh",
 )
 
 # Mutating subcommands across gcloud/gsutil/bq.

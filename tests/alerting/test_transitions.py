@@ -29,6 +29,16 @@ def test_steady_fail_no_alert():
     assert compute_transitions({"k": "FAIL"}, {"k": "FAIL"}) == []
 
 
+def test_scoped_run_only_touches_curr_keys():
+    """Scoped-run safety: a scoped `curr` (one resource) must NOT alert on the many
+    OTHER keys present only in `prev`. compute_transitions iterates `curr` keys only,
+    so unrelated prior keys are never read as disappeared/recovered."""
+    prev = {"AU-6|sinkA": "PASS", "CP-9|db1": "PASS", "AU-11|bucketX": "PASS"}
+    curr = {"AU-6|sinkA": "FAIL"}  # only the changed resource was re-collected
+    out = compute_transitions(prev, curr)
+    assert out == [{"key": "AU-6|sinkA", "from": "PASS", "to": "FAIL", "severity": "high"}]
+
+
 def test_new_pass_no_alert():
     assert compute_transitions({}, {"k": "PASS"}) == []
 

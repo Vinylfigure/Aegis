@@ -34,7 +34,13 @@ def _transition_key(control_id: str, resource_id: str) -> str:
 
 
 def _load_prev_state(config: Config, run_id: str) -> dict[str, str]:
-    """Best-effort prior per-(control,resource) assessment map from the BQ index.
+    """Last-known prior assessment PER (control,resource) from the BQ index.
+
+    Uses the latest assessment for each key across ALL prior runs (not just the
+    single most-recent run). This is required for event-driven SCOPED runs: when
+    runs interleave covering different resources, the immediately-prior run may not
+    contain this resource at all — comparing against the per-key latest avoids both
+    false ABSENT→FAIL alert storms and missed transitions.
 
     Returns {} on any failure (e.g. first run / empty table) so a cold start
     produces no transitions rather than a false storm.
@@ -44,14 +50,15 @@ def _load_prev_state(config: Config, run_id: str) -> dict[str, str]:
 
         client = bigquery.Client(project=config.project)
         sql = f"""
-            WITH latest AS (
-              SELECT run_id FROM `{config.project}.{config.dataset}.evidence`
+            SELECT control_id, resource_id, assessment FROM (
+              SELECT control_id, resource_id, assessment,
+                     ROW_NUMBER() OVER (
+                       PARTITION BY control_id, resource_id ORDER BY run_id DESC
+                     ) AS rn
+              FROM `{config.project}.{config.dataset}.evidence`
               WHERE run_id < @run_id
-              ORDER BY run_id DESC LIMIT 1
             )
-            SELECT control_id, resource_id, assessment
-            FROM `{config.project}.{config.dataset}.evidence`
-            WHERE run_id = (SELECT run_id FROM latest)
+            WHERE rn = 1
         """
         job = client.query(
             sql,
@@ -81,20 +88,33 @@ def run(config: Config | None = None) -> dict:
     """Execute one collection run; return a summary dict."""
     config = config or load_config()
     run_id = new_run_id()
-    print(f"[aegis] run {run_id} — project={config.project} org={config.org_id}")
+    scope = config.scope()
+    if scope:
+        print(f"[aegis] run {run_id} — SCOPED event run: {scope} (project={config.project})")
+    else:
+        print(f"[aegis] run {run_id} — project={config.project} org={config.org_id}")
 
-    # 1. Discovery + completeness (two-source)
+    # 1. Discovery + completeness (two-source). A scoped run narrows BOTH sources to
+    #    the changed asset so reconciliation compares like-for-like over the subset.
     try:
-        resources, second_count = discover(config.org_id)
+        if scope:
+            resources, second_count = discover(
+                config.org_id,
+                asset_types=[scope["asset_type"]],
+                asset_name=scope.get("asset_name") or None,
+            )
+        else:
+            resources, second_count = discover(config.org_id)
         cai_count = len(resources)
         boundary = sorted({r.asset_type for r in resources})
     except Exception as exc:  # noqa: BLE001 — discovery failure → 0/UNKNOWN-ish, surfaced
         print(f"[aegis] discovery error: {exc}")
         resources, cai_count, second_count, boundary = [], 0, 0, []
 
-    # 2. Collectors (1: audit logging & retention; 2: backup & restore)
-    records = audit_logging.collect(config, run_id)
-    records += backup_restore.collect(config, run_id)
+    # 2. Collectors (1: audit logging & retention; 2: backup & restore). Scope, when
+    #    set, makes each collector emit only the records for the changed asset type.
+    records = audit_logging.collect(config, run_id, scope=scope)
+    records += backup_restore.collect(config, run_id, scope=scope)
 
     # 3. Write WORM + index BQ
     written, hashes = 0, []
@@ -115,6 +135,10 @@ def run(config: Config | None = None) -> dict:
     unaccounted = abs(cai_count - second_count)
     recon = reconcile(run_id, cai_count, second_count, boundary)
     state = run_state(unaccounted, unknown_count)
+    if scope:
+        # A scoped event run reconciles ONLY the changed subset — it must never be
+        # read as org-wide completeness. The hourly full sweep remains that proof.
+        state = f"scoped:{state}"
     prev_digest = ""  # chained from BQ in a later pass; Bucket Lock is the primary anti-tamper
     digest = build_run_digest(run_id, hashes, prev_digest)
 
@@ -143,6 +167,7 @@ def run(config: Config | None = None) -> dict:
         "records": len(records),
         "written": written,
         "state": state,
+        "scope": scope,  # None for a full sweep; the changed asset for an event run
         "pass": sum(1 for r in records if r.assessment == "PASS"),
         "fail": sum(1 for r in records if r.assessment == "FAIL"),
         "unknown": unknown_count,

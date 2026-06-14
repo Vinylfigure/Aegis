@@ -48,13 +48,33 @@ jobs:
 
       - name: Deploy collector — Cloud Run Job (runs as the least-privilege collector SA)
         run: |
+          # Mount the Google Chat webhook from Secret Manager ONLY if it exists, so a
+          # deploy never breaks before the operator has created it (no secret in repo/CI).
+          SECRET_FLAG=()
+          if gcloud secrets describe aegis-chat-webhook --project "${PROJECT}" >/dev/null 2>&1; then
+            SECRET_FLAG=(--set-secrets "AEGIS_CHAT_WEBHOOK=aegis-chat-webhook:latest")
+          fi
           gcloud run jobs deploy aegis-collector \
             --image "${IMAGE}:${GITHUB_SHA}" \
             --region "${REGION}" --project "${PROJECT}" \
             --service-account "aegis-collector@${PROJECT}.iam.gserviceaccount.com" \
             --command python --args=-m,aegis.run \
             --max-retries 1 --task-timeout 900 \
+            "${SECRET_FLAG[@]}" \
             --set-env-vars "AEGIS_PROJECT=${PROJECT},AEGIS_ORG_ID=681788728139,AEGIS_REGION=${REGION},AEGIS_EVIDENCE_BUCKET=aegis-evidence-${PROJECT},AEGIS_DATASET=aegis_evidence,AEGIS_TOPIC=aegis-runs"
+
+      - name: Deploy event trigger — Cloud Run Service (debounced CAI-feed subscriber)
+        run: |
+          gcloud run deploy aegis-trigger \
+            --image "${IMAGE}:${GITHUB_SHA}" \
+            --region "${REGION}" --project "${PROJECT}" \
+            --service-account "aegis-trigger@${PROJECT}.iam.gserviceaccount.com" \
+            --command python --args=-m,aegis.trigger \
+            --no-allow-unauthenticated \
+            --set-env-vars "AEGIS_PROJECT=${PROJECT},AEGIS_REGION=${REGION},AEGIS_COLLECTOR_JOB=aegis-collector"
+
+      - name: Scope run.invoker to the job (scheduler + trigger SAs; least privilege)
+        run: bash scripts/bootstrap_run_iam.sh
 
       - name: Execute collector once (prove collection runs IN GCP, keyless)
         run: gcloud run jobs execute aegis-collector --region "${REGION}" --project "${PROJECT}" --wait

@@ -32,6 +32,14 @@ def _aegis_privileged_set(project: str) -> list[str]:
         for name in _AEGIS_SA_NAMES
     )
 
+
+# CAI asset types this collector produces evidence for (event-driven scoping). A
+# scoped run for any OTHER type collects nothing here (Collector 2 handles SQL/disk).
+_BUCKET = "storage.googleapis.com/Bucket"
+_SINK = "logging.googleapis.com/LogSink"
+_PROJECT = "cloudresourcemanager.googleapis.com/Project"
+AUDIT_ASSET_TYPES = {_BUCKET, _SINK, _PROJECT}
+
 # High-risk-change detective rules expected to exist (SI-4/CA-7), by metric id.
 _REQUIRED_DETECTIVE_RULES = [
     "aegis_auditconfig_changes",
@@ -262,12 +270,28 @@ def _read_detective_metrics(logging_metrics, project: str) -> dict:
 # --- orchestration -----------------------------------------------------------
 
 
-def collect(config: Config, run_id: str, *, clients: dict | None = None) -> list[EvidenceRecord]:
+def collect(
+    config: Config,
+    run_id: str,
+    *,
+    clients: dict | None = None,
+    scope: dict | None = None,
+) -> list[EvidenceRecord]:
     """Collect Collector-1 evidence for the configured project (read-only).
 
     Returns stamped EvidenceRecords (PASS/FAIL/UNKNOWN). Pass `clients` to inject
-    fakes in tests; otherwise real read-only GCP clients are built.
+    fakes in tests; otherwise real read-only GCP clients are built. When `scope`
+    is set (event-driven run), only the sections matching the changed asset type
+    are collected — and nothing at all for non-audit asset types (e.g. SQL/disk),
+    so a scoped run is narrow and fast.
     """
+    scope_type = scope.get("asset_type") if scope else None
+    if scope_type is not None and scope_type not in AUDIT_ASSET_TYPES:
+        return []  # not an audit-logging asset — Collector 2 owns it
+
+    def want(asset_type: str) -> bool:
+        return scope_type is None or scope_type == asset_type
+
     cl = clients or _clients()
     project = config.project
     region = config.region or "global"
@@ -277,80 +301,86 @@ def collect(config: Config, run_id: str, *, clients: dict | None = None) -> list
     def res(rtype: str, rid: str, rregion: str = region) -> Resource:
         return Resource(project=project, region=rregion, type=rtype, id=rid)
 
-    # AU-2 + data_access (from auditConfigs)
-    ac = _read_audit_configs(cl["crm"], project)
-    records.append(
-        _make(config, run_id, "AU-2", ["FedRAMP-High:AU-2", "SOC2:CC7.2"],
-              res("project_audit_config", project),
-              "cloudresourcemanager.projects.getIamPolicy", ac, "AU-2")
-    )
-    if "error" not in ac:
-        lt = ac.get("_log_types", [])
-        da_raw = {"eligible": True, "data_read": "DATA_READ" in lt, "data_write": "DATA_WRITE" in lt}
-    else:
-        da_raw = {"error": ac["error"]}
-    records.append(
-        _make(config, run_id, "AU-2", ["FedRAMP-High:AU-2", "SOC2:C1.1"],
-              res("data_access_config", project),
-              "cloudresourcemanager.projects.getIamPolicy", da_raw, "data_access")
-    )
+    # AU-2 + data_access + AU-5(2) + SI-4 are project-level config (Project asset).
+    if want(_PROJECT):
+        ac = _read_audit_configs(cl["crm"], project)
+        records.append(
+            _make(config, run_id, "AU-2", ["FedRAMP-High:AU-2", "SOC2:CC7.2"],
+                  res("project_audit_config", project),
+                  "cloudresourcemanager.projects.getIamPolicy", ac, "AU-2")
+        )
+        if "error" not in ac:
+            lt = ac.get("_log_types", [])
+            da_raw = {"eligible": True, "data_read": "DATA_READ" in lt,
+                      "data_write": "DATA_WRITE" in lt}
+        else:
+            da_raw = {"error": ac["error"]}
+        records.append(
+            _make(config, run_id, "AU-2", ["FedRAMP-High:AU-2", "SOC2:C1.1"],
+                  res("data_access_config", project),
+                  "cloudresourcemanager.projects.getIamPolicy", da_raw, "data_access")
+        )
 
-    # AU-6 export completeness (org aggregated sink)
-    sink_raw = _read_org_sink(cl["logging_config"], config.org_id, "aegis-org-sink")
-    records.append(
-        _make(config, run_id, "AU-6", ["FedRAMP-High:AU-6(3)", "SOC2:CC7.2"],
-              res("logging_org_sink", "aegis-org-sink"),
-              "logging.organizations.sinks.get", sink_raw, "sink")
-    )
+    # AU-6 export completeness (org aggregated sink — LogSink asset).
+    if want(_SINK):
+        sink_raw = _read_org_sink(cl["logging_config"], config.org_id, "aegis-org-sink")
+        records.append(
+            _make(config, run_id, "AU-6", ["FedRAMP-High:AU-6(3)", "SOC2:CC7.2"],
+                  res("logging_org_sink", "aegis-org-sink"),
+                  "logging.organizations.sinks.get", sink_raw, "sink")
+        )
 
-    # Central log bucket → AU-11 retention, SC-28(1) crypto, AU-9(4) access
-    bucket_raw = _read_bucket(cl["storage"], central, _aegis_privileged_set(project))
-    records.append(
-        _make(config, run_id, "AU-11", ["FedRAMP-High:AU-11", "SOC2:C1.1", "SOC2:C1.2"],
-              res("logging_sink_destination", f"gs://{central}"),
-              "storage.buckets.get", bucket_raw, "AU-11")
-    )
-    records.append(
-        _make(config, run_id, "SC-28(1)", ["FedRAMP-High:SC-28(1)", "FedRAMP-High:SC-13"],
-              res("logging_sink_destination", f"gs://{central}"),
-              "storage.buckets.get", bucket_raw, "SC-28(1)")
-    )
-    records.append(
-        _make(config, run_id, "AU-9(4)", ["FedRAMP-High:AU-9(4)", "SOC2:CC6.3"],
-              res("logging_sink_destination", f"gs://{central}"),
-              "storage.buckets.getIamPolicy", bucket_raw, "AU-9(4)")
-    )
+    # Central log bucket → AU-11 retention, SC-28(1) crypto, AU-9(4) access, plus
+    # AU-9(3) evidence-store integrity re-perform (all Bucket assets).
+    if want(_BUCKET):
+        bucket_raw = _read_bucket(cl["storage"], central, _aegis_privileged_set(project))
+        records.append(
+            _make(config, run_id, "AU-11", ["FedRAMP-High:AU-11", "SOC2:C1.1", "SOC2:C1.2"],
+                  res("logging_sink_destination", f"gs://{central}"),
+                  "storage.buckets.get", bucket_raw, "AU-11")
+        )
+        records.append(
+            _make(config, run_id, "SC-28(1)", ["FedRAMP-High:SC-28(1)", "FedRAMP-High:SC-13"],
+                  res("logging_sink_destination", f"gs://{central}"),
+                  "storage.buckets.get", bucket_raw, "SC-28(1)")
+        )
+        records.append(
+            _make(config, run_id, "AU-9(4)", ["FedRAMP-High:AU-9(4)", "SOC2:CC6.3"],
+                  res("logging_sink_destination", f"gs://{central}"),
+                  "storage.buckets.getIamPolicy", bucket_raw, "AU-9(4)")
+        )
 
-    # AU-9(3) integrity of audit info — re-perform a sampled WORM record's hash + lock state
-    integ_raw = _read_evidence_integrity(cl["storage"], config.evidence_bucket)
-    records.append(
-        _make(config, run_id, "AU-9(3)", ["FedRAMP-High:AU-9(3)", "FedRAMP-High:AU-10"],
-              res("evidence_store", f"gs://{config.evidence_bucket}"),
-              "storage.objects.get+buckets.get", integ_raw, "AU-9(3)")
-    )
+        # AU-9(3) integrity of audit info — re-perform a sampled WORM record's hash + lock state
+        integ_raw = _read_evidence_integrity(cl["storage"], config.evidence_bucket)
+        records.append(
+            _make(config, run_id, "AU-9(3)", ["FedRAMP-High:AU-9(3)", "FedRAMP-High:AU-10"],
+                  res("evidence_store", f"gs://{config.evidence_bucket}"),
+                  "storage.objects.get+buckets.get", integ_raw, "AU-9(3)")
+        )
 
-    # CM-5 prevention — read IAM Deny + Org Policy guardrails (truthful FAIL if none)
-    prev_raw = _read_prevention(project, cl["iam"], cl["orgpolicy"])
-    records.append(
-        _make(config, run_id, "CM-5", ["FedRAMP-High:CM-5", "FedRAMP-High:AC-6(9)"],
-              res("preventive_guardrails", project),
-              "iam.policies.listPolicies+orgpolicy.policies.list", prev_raw, "prevention")
-    )
+    if want(_PROJECT):
+        # CM-5 prevention — read IAM Deny + Org Policy guardrails (truthful FAIL if none)
+        prev_raw = _read_prevention(project, cl["iam"], cl["orgpolicy"])
+        records.append(
+            _make(config, run_id, "CM-5", ["FedRAMP-High:CM-5", "FedRAMP-High:AC-6(9)"],
+                  res("preventive_guardrails", project),
+                  "iam.policies.listPolicies+orgpolicy.policies.list", prev_raw, "prevention")
+        )
 
-    # AU-5(2) failure-alert policy exists
-    alert_raw = _read_alert_policies(cl["monitoring"], project)
-    records.append(
-        _make(config, run_id, "AU-5(2)", ["FedRAMP-High:AU-5(2)", "SOC2:CC7.2"],
-              res("monitoring_alert_policy", project),
-              "monitoring.alertPolicies.list", alert_raw, "AU-5(2)")
-    )
+        # AU-5(2) failure-alert policy exists
+        alert_raw = _read_alert_policies(cl["monitoring"], project)
+        records.append(
+            _make(config, run_id, "AU-5(2)", ["FedRAMP-High:AU-5(2)", "SOC2:CC7.2"],
+                  res("monitoring_alert_policy", project),
+                  "monitoring.alertPolicies.list", alert_raw, "AU-5(2)")
+        )
 
-    # SI-4 / CA-7 high-risk-change detective metrics present
-    det_raw = _read_detective_metrics(cl["logging_metrics"], project)
-    records.append(
-        _make(config, run_id, "SI-4", ["FedRAMP-High:SI-4", "FedRAMP-High:CA-7"],
-              res("logging_metric", project),
-              "logging.projects.metrics.list", det_raw, "detection_rule")
-    )
+        # SI-4 / CA-7 high-risk-change detective metrics present
+        det_raw = _read_detective_metrics(cl["logging_metrics"], project)
+        records.append(
+            _make(config, run_id, "SI-4", ["FedRAMP-High:SI-4", "FedRAMP-High:CA-7"],
+                  res("logging_metric", project),
+                  "logging.projects.metrics.list", det_raw, "detection_rule")
+        )
 
     return records
