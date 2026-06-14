@@ -15,7 +15,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 
 from aegis.alerting import alert_transitions, compute_transitions
-from aegis.collectors import audit_logging
+from aegis.collectors import audit_logging, backup_restore
 from aegis.config import Config, load_config
 from aegis.discovery import discover
 from aegis.evidence.reconcile import build_run_digest, reconcile, run_state
@@ -92,8 +92,9 @@ def run(config: Config | None = None) -> dict:
         print(f"[aegis] discovery error: {exc}")
         resources, cai_count, second_count, boundary = [], 0, 0, []
 
-    # 2. Collector 1
+    # 2. Collectors (1: audit logging & retention; 2: backup & restore)
     records = audit_logging.collect(config, run_id)
+    records += backup_restore.collect(config, run_id)
 
     # 3. Write WORM + index BQ
     written, hashes = 0, []
