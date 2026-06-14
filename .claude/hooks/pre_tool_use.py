@@ -17,7 +17,14 @@ import re
 import sys
 
 # Scripts that are permitted to mutate cloud state (reviewed, idempotent).
-ALLOWLISTED_SCRIPTS = ("scripts/bootstrap_gcp.sh", "scripts/verify_gcp.sh")
+ALLOWLISTED_SCRIPTS = (
+    "scripts/verify_gcp.sh",
+    "scripts/bootstrap_gcp.sh",
+    "scripts/bootstrap_cicd.sh",
+    "scripts/bootstrap_org.sh",
+    "scripts/bootstrap_targets.sh",
+    "scripts/restore_harness.sh",
+)
 
 # Mutating subcommands across gcloud/gsutil/bq.
 MUTATING = re.compile(

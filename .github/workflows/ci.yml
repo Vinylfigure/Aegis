@@ -1,0 +1,40 @@
+name: CI
+
+# The real backstop (PRD §10): the same determinism + secret checks the local
+# hooks run, enforced on every PR and push. Local hooks accelerate; CI enforces.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read  # gitleaks-action lists PR commits
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # full history for the secret scan
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dev deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest ruff
+
+      - name: Pure-verdict + re-performance suite (determinism)
+        run: python -m pytest -q
+
+      - name: Lint
+        run: ruff check src tests
+
+      - name: Secret scan (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
