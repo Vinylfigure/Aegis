@@ -119,8 +119,8 @@ if [[ "$CUR_PARENT_ID" == "$FOLDER_ID" ]]; then
   echo "      ${PROJECT} already parented to folders/${FOLDER_ID} — skipping move."
 else
   echo "      moving ${PROJECT} -> folders/${FOLDER_ID}..."
-  # validate: `gcloud projects move <project> --folder=<id>`
-  gcloud projects move "$PROJECT" --folder="$FOLDER_ID" --quiet
+  # `projects move` is in the beta track (not GA in current gcloud) — use `gcloud beta`.
+  gcloud beta projects move "$PROJECT" --folder="$FOLDER_ID" --quiet
 fi
 
 # ---------------------------------------------------------------------------
