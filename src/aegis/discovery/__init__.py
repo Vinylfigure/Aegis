@@ -14,11 +14,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-# Collector-1 in-scope asset types (the coverage boundary for this pass).
+# In-scope asset types (the coverage boundary). Collector 1 = bucket/sink/project;
+# Collector 2 (type-driven enrollment) = Cloud SQL instances + Compute disks.
 C1_ASSET_TYPES = [
     "storage.googleapis.com/Bucket",
     "logging.googleapis.com/LogSink",
     "cloudresourcemanager.googleapis.com/Project",
+    "sqladmin.googleapis.com/Instance",
+    "compute.googleapis.com/Disk",
 ]
 
 

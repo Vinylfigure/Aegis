@@ -83,6 +83,19 @@ CASES = [
     ("prevention", {"deny_policy_present": True, "breakglass_monitored": True}, "PASS"),
     ("prevention", {"deny_policy_present": True, "breakglass_monitored": False}, "FAIL"),
     ("prevention", {"status_code": 403}, "UNKNOWN"),
+    # backup_retention (CP-9/SI-12)
+    ("backup_retention", {"retained_backups": 30, "required_backups": 14}, "PASS"),
+    ("backup_retention", {"retained_backups": 7, "required_backups": 14}, "FAIL"),
+    ("backup_retention", {"status_code": 403}, "UNKNOWN"),
+    ("backup_retention", {"retained_backups": 5}, "UNKNOWN"),  # missing policy floor → never PASS
+    # backup_encryption (CP-9(8)/SC-13/SC-28)
+    ("CP-9(8)", {"kms": "google-managed", "fips_validated": True}, "PASS"),
+    ("CP-9(8)", {"kms": "none", "required_cmek": True}, "FAIL"),
+    ("CP-9(8)", {"status_code": 403}, "UNKNOWN"),
+    # offsite_region (CP-6/CP-9(5))
+    ("offsite_region", {"backup_region": "us-east1", "primary_region": "europe-west1"}, "PASS"),
+    ("offsite_region", {"backup_region": "europe-west1", "primary_region": "europe-west1"}, "FAIL"),
+    ("offsite_region", {"status_code": 403}, "UNKNOWN"),
 ]
 
 
@@ -111,6 +124,9 @@ def test_unknown_never_passes_on_any_control():
         "AU-5(2)",
         "detection_rule",
         "prevention",
+        "backup_retention",
+        "CP-9(8)",
+        "offsite_region",
     ):
         assessment, _ = verdict_for(key, {"error": "PermissionDenied"})
         assert assessment == "UNKNOWN", f"{key} returned {assessment} on a read error"

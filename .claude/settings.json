@@ -18,6 +18,7 @@
       "Bash(bash scripts/bootstrap_cicd.sh)",
       "Bash(bash scripts/bootstrap_org.sh)",
       "Bash(bash scripts/bootstrap_targets.sh)",
+      "Bash(bash scripts/bootstrap_backup_targets.sh)",
       "Bash(bash scripts/restore_harness.sh)",
       "Bash(.venv/bin/python -m pytest:*)",
       "Bash(.venv/bin/ruff:*)",

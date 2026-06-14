@@ -215,6 +215,47 @@ def cp_9_2_restore(raw: dict) -> Verdict:
     return "FAIL", "restore exceeded SLA"
 
 
+def backup_retention(raw: dict) -> Verdict:
+    """CP-9/SI-12: backup retention meets the required retention policy."""
+    if _is_error(raw):
+        return _unknown(raw)
+    required = raw.get("required_backups")
+    if not required:  # missing/zero policy floor must not produce a false PASS
+        return "UNKNOWN", "required_backups policy parameter absent — never PASS"
+    retained = raw.get("retained_backups", 0)
+    if retained >= required:
+        return "PASS", f"retained {retained} ≥ policy {required}"
+    return "FAIL", f"retained {retained} < required {required}"
+
+
+def backup_encryption(raw: dict) -> Verdict:
+    """CP-9(8)/SC-13/SC-28: encryption of backups meets org param (FIPS; CMEK if required)."""
+    if _is_error(raw):
+        return _unknown(raw)
+    kms = raw.get("kms", "none")
+    required_cmek = raw.get("required_cmek", False)
+    if kms == "none":
+        return "FAIL", "required CMEK absent" if required_cmek else "backups not encrypted"
+    if required_cmek and kms != "customer-managed":
+        return "FAIL", "required CMEK absent"
+    if raw.get("fips_validated", False):
+        return "PASS", "backups FIPS-validated per org param"
+    return "FAIL", "backup encryption not FIPS-validated"
+
+
+def offsite_region(raw: dict) -> Verdict:
+    """CP-6/CP-9(5): backup region-separated from the primary region."""
+    if _is_error(raw):
+        return _unknown(raw)
+    backup_region = raw.get("backup_region")
+    primary_region = raw.get("primary_region")
+    if not backup_region:
+        return "FAIL", "no offsite backup location"
+    if backup_region != primary_region:
+        return "PASS", "backup region-separated from primary"
+    return "FAIL", "backup co-located with primary"
+
+
 # --- Section 3: Completeness & Accuracy (the IPE differentiator) --------------
 
 
@@ -255,6 +296,9 @@ VERDICTS: dict[str, Callable[[dict], Verdict]] = {
     "CP-9": cp_9,
     "CP-9:freshness": cp_9_freshness,
     "CP-9(2)": cp_9_2_restore,
+    "backup_retention": backup_retention,
+    "CP-9(8)": backup_encryption,
+    "offsite_region": offsite_region,
     "completeness": completeness,
     "enrollment": enrollment,
 }

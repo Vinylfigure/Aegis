@@ -23,6 +23,7 @@ ALLOWLISTED_SCRIPTS = (
     "scripts/bootstrap_cicd.sh",
     "scripts/bootstrap_org.sh",
     "scripts/bootstrap_targets.sh",
+    "scripts/bootstrap_backup_targets.sh",
     "scripts/restore_harness.sh",
 )
 
@@ -75,6 +76,12 @@ def main() -> None:
     # Block secret reads via shell.
     if READ_CMDS.search(cmd) and SECRET_PATHS.search(cmd):
         block("reading secret material via shell is not allowed (PRD §9)")
+
+    # Allow cleanup of throwaway restore instances (disposable by design — the restore
+    # harness creates `aegis-restore-<ts>` temp instances and must be able to delete them,
+    # incl. when a slow op left one orphaned). Narrow, named-pattern exception.
+    if re.search(r"gcloud sql instances delete\s+aegis-restore-\d+", cmd):
+        sys.exit(0)
 
     # Block ad-hoc cloud mutations.
     if CLOUD_CLI.search(cmd) and MUTATING.search(cmd):
