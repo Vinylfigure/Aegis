@@ -1,0 +1,51 @@
+name: Deploy
+
+# Keyless CD (PRD §9): on merge to main, authenticate to GCP via Workload
+# Identity Federation (OIDC — no service-account key), build + push the image to
+# Artifact Registry, and deploy. Pass 0 proves the path with a smoke Cloud Run
+# Job (no HTTP server needed); the Cloud Run Service path is exercised at Phase F.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  id-token: write   # required to mint the OIDC token for WIF
+  contents: read
+
+env:
+  PROJECT: aegis-8472
+  REGION: europe-west1
+  IMAGE: europe-west1-docker.pkg.dev/aegis-8472/aegis/aegis
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          # NON-SECRET config (outputs of scripts/bootstrap_cicd.sh)
+          workload_identity_provider: projects/849120785150/locations/global/workloadIdentityPools/github-pool/providers/github-provider
+          service_account: aegis-deployer@aegis-8472.iam.gserviceaccount.com
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker ${REGION}-docker.pkg.dev --quiet
+
+      - name: Build & push image
+        run: |
+          docker build -t "${IMAGE}:${GITHUB_SHA}" -t "${IMAGE}:latest" .
+          docker push "${IMAGE}:${GITHUB_SHA}"
+          docker push "${IMAGE}:latest"
+
+      - name: Smoke deploy — Cloud Run Job
+        run: |
+          gcloud run jobs deploy aegis-smoke \
+            --image "${IMAGE}:${GITHUB_SHA}" \
+            --region "${REGION}" --project "${PROJECT}"
+
+      - name: Execute smoke job (prove keyless deploy works end-to-end)
+        run: gcloud run jobs execute aegis-smoke --region "${REGION}" --project "${PROJECT}" --wait
