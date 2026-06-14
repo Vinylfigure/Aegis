@@ -71,6 +71,39 @@ CASES = [
     ("AU-9(4)", {"members": ["user:a"], "privileged_set": ["user:a", "user:b"]}, "PASS"),
     ("AU-9(4)", {"members": ["user:a", "user:x"], "privileged_set": ["user:a"]}, "FAIL"),
     ("AU-9(4)", {"status_code": 403}, "UNKNOWN"),
+    # AU-9(4) system principals (project basic roles + Google-managed service agents,
+    # incl. the log-sink writer) are privileged by pattern → a correctly-restricted
+    # central log bucket reads PASS without enumerating them in privileged_set.
+    (
+        "AU-9(4)",
+        {
+            "members": [
+                "projectOwner:aegis-8472",
+                "projectEditor:aegis-8472",
+                "projectViewer:aegis-8472",
+                "serviceAccount:service-org-000000000000@gcp-sa-logging.iam.gserviceaccount.com",
+            ],
+            "privileged_set": [],
+        },
+        "PASS",
+    ),
+    # A human principal or allUsers is NEVER a system principal → broad-grant FAIL,
+    # even alongside legitimate system principals.
+    (
+        "AU-9(4)",
+        {"members": ["projectOwner:aegis-8472", "user:evil@example.com"], "privileged_set": []},
+        "FAIL",
+    ),
+    ("AU-9(4)", {"members": ["allUsers"], "privileged_set": []}, "FAIL"),
+    # An explicit aegis runtime SA in privileged_set is honored (collector passes these).
+    (
+        "AU-9(4)",
+        {
+            "members": ["serviceAccount:aegis-collector@aegis-8472.iam.gserviceaccount.com"],
+            "privileged_set": ["serviceAccount:aegis-collector@aegis-8472.iam.gserviceaccount.com"],
+        },
+        "PASS",
+    ),
     # AU-5(2) real-time logging-failure alert
     ("AU-5(2)", {"alert_policy_present": True, "routes": True}, "PASS"),
     ("AU-5(2)", {"alert_policy_present": True, "routes": False}, "FAIL"),

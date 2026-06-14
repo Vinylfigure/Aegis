@@ -9,21 +9,28 @@ the module imports without the SDKs (CI/unit tests run on pytest only).
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 from aegis.config import Config
-from aegis.schema import EvidenceRecord, Resource
+from aegis.schema import EvidenceRecord, Resource, record_hash
 from aegis.verdict import verdict_for
 
 COLLECTOR_VERSION = "0.1.0"
 
-# Principals allowed broad read on the log/evidence buckets (AU-9(4)). Project
-# basic roles are expected; anything else is a broad grant. Org-managed in prod.
-_DEFAULT_PRIVILEGED = {
-    "projectOwner",
-    "projectEditor",
-    "projectViewer",
-}
+# Aegis runtime SAs that legitimately hold read access to the log/evidence buckets
+# (AU-9(4)). The verdict ALSO treats project basic roles + Google-managed service
+# agents (incl. the org log-sink writer service-org-*@gcp-sa-logging) as privileged
+# by pattern; this set adds the project-specific aegis identities.
+_AEGIS_SA_NAMES = ("aegis-collector", "aegis-deployer", "aegis-scheduler")
+
+
+def _aegis_privileged_set(project: str) -> list[str]:
+    return sorted(
+        f"serviceAccount:{name}@{project}.iam.gserviceaccount.com"
+        for name in _AEGIS_SA_NAMES
+    )
 
 # High-risk-change detective rules expected to exist (SI-4/CA-7), by metric id.
 _REQUIRED_DETECTIVE_RULES = [
@@ -80,6 +87,8 @@ def _clients() -> dict:
         "logging_metrics": MetricsServiceV2Client(),
         "monitoring": monitoring_v3.AlertPolicyServiceClient(),
         "crm": discovery.build("cloudresourcemanager", "v1", cache_discovery=False),
+        "iam": discovery.build("iam", "v2", cache_discovery=False),
+        "orgpolicy": discovery.build("orgpolicy", "v2", cache_discovery=False),
     }
 
 
@@ -124,7 +133,7 @@ def _read_audit_configs(crm, project: str) -> dict:
         return _err(exc)
 
 
-def _read_bucket(storage_client, bucket_name: str) -> dict:
+def _read_bucket(storage_client, bucket_name: str, privileged_set: list[str]) -> dict:
     """storage.buckets.get → retention/lock/versioning/CMEK + IAM (AU-11/SC-28/AU-9(4))."""
     try:
         b = storage_client.get_bucket(bucket_name)
@@ -145,10 +154,73 @@ def _read_bucket(storage_client, bucket_name: str) -> dict:
             "required_cmek": False,  # org param: CMEK not required for the demo
             "members": sorted(members) if members is not None else None,
             "iam_error": iam_error,
-            "privileged_set": sorted(_DEFAULT_PRIVILEGED),
+            "privileged_set": privileged_set,
         }
     except Exception as exc:  # noqa: BLE001
         return _err(exc)
+
+
+def _read_evidence_integrity(storage_client, bucket_name: str) -> dict:
+    """AU-9(3): re-performance + immutability of the evidence store.
+
+    Samples one existing WORM evidence object, RECOMPUTES its SHA-256 from the raw
+    observation + endpoint + timestamp (the same pure `record_hash` used at write
+    time) and compares to the stored hash, then reads the bucket lock state. Any
+    read failure → UNKNOWN (loss of visibility, never PASS).
+    """
+    try:
+        b = storage_client.get_bucket(bucket_name)
+        locked = bool(b.retention_policy_locked)
+        sample = None
+        for blob in storage_client.list_blobs(bucket_name, max_results=50):
+            # Skip run-level objects (_runs/, _restore/); only re-verify record objects.
+            if blob.name.endswith(".json") and not blob.name.startswith("_"):
+                sample = blob
+                break
+        if sample is None:
+            return {"error": "no_evidence_object_to_sample"}
+        rec = json.loads(sample.download_as_bytes())
+        recomputed = record_hash(
+            rec["raw_observation"], rec["source_endpoint"], rec["collected_at"]
+        )
+        return {
+            "recomputed_hash": recomputed,
+            "stored_hash": rec.get("record_hash"),
+            "bucket_locked": locked,
+            "sampled_object": sample.name,
+        }
+    except Exception as exc:  # noqa: BLE001
+        return _err(exc)
+
+
+def _read_prevention(project: str, iam, orgpolicy) -> dict:
+    """CM-5/AC-6(9): READ (evidence, don't author) preventive guardrails — IAM Deny
+    policies + Org Policies on the project. Both reads failing → UNKNOWN; otherwise a
+    truthful verdict (none configured → FAIL, surfaced honestly, not hidden).
+    """
+    deny_count: int | None = None
+    orgpol_count: int | None = None
+    errors: list[str] = []
+    try:
+        attach = quote(f"cloudresourcemanager.googleapis.com/projects/{project}", safe="")
+        deny = iam.policies().listPolicies(parent=f"policies/{attach}/denypolicies").execute()
+        deny_count = len(deny.get("policies", []))
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"deny:{type(exc).__name__}")
+    try:
+        pols = orgpolicy.projects().policies().list(parent=f"projects/{project}").execute()
+        orgpol_count = len(pols.get("policies", []))
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"orgpolicy:{type(exc).__name__}")
+    if deny_count is None and orgpol_count is None:
+        return {"error": "prevention_read_failed", "detail": ";".join(errors)[:200]}
+    return {
+        "deny_policy_present": bool(deny_count) or bool(orgpol_count),
+        "breakglass_monitored": False,  # break-glass monitoring is an org-config extension
+        "_deny_count": deny_count or 0,
+        "_orgpolicy_count": orgpol_count or 0,
+        "_errors": errors,
+    }
 
 
 def _read_org_sink(logging_config, org_id: str, sink_name: str) -> dict:
@@ -232,7 +304,7 @@ def collect(config: Config, run_id: str, *, clients: dict | None = None) -> list
     )
 
     # Central log bucket → AU-11 retention, SC-28(1) crypto, AU-9(4) access
-    bucket_raw = _read_bucket(cl["storage"], central)
+    bucket_raw = _read_bucket(cl["storage"], central, _aegis_privileged_set(project))
     records.append(
         _make(config, run_id, "AU-11", ["FedRAMP-High:AU-11", "SOC2:C1.1", "SOC2:C1.2"],
               res("logging_sink_destination", f"gs://{central}"),
@@ -247,6 +319,22 @@ def collect(config: Config, run_id: str, *, clients: dict | None = None) -> list
         _make(config, run_id, "AU-9(4)", ["FedRAMP-High:AU-9(4)", "SOC2:CC6.3"],
               res("logging_sink_destination", f"gs://{central}"),
               "storage.buckets.getIamPolicy", bucket_raw, "AU-9(4)")
+    )
+
+    # AU-9(3) integrity of audit info — re-perform a sampled WORM record's hash + lock state
+    integ_raw = _read_evidence_integrity(cl["storage"], config.evidence_bucket)
+    records.append(
+        _make(config, run_id, "AU-9(3)", ["FedRAMP-High:AU-9(3)", "FedRAMP-High:AU-10"],
+              res("evidence_store", f"gs://{config.evidence_bucket}"),
+              "storage.objects.get+buckets.get", integ_raw, "AU-9(3)")
+    )
+
+    # CM-5 prevention — read IAM Deny + Org Policy guardrails (truthful FAIL if none)
+    prev_raw = _read_prevention(project, cl["iam"], cl["orgpolicy"])
+    records.append(
+        _make(config, run_id, "CM-5", ["FedRAMP-High:CM-5", "FedRAMP-High:AC-6(9)"],
+              res("preventive_guardrails", project),
+              "iam.policies.listPolicies+orgpolicy.policies.list", prev_raw, "prevention")
     )
 
     # AU-5(2) failure-alert policy exists

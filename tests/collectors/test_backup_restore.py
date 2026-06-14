@@ -49,20 +49,24 @@ class _Instances:
         return _Resp({"items": self._items})
 
 
-class _Backups:
+class _BackupRuns:
+    def __init__(self, items=None):
+        self._items = items or []
+
     def list(self, project, instance):
-        return _Resp({"items": []})
+        return _Resp({"items": self._items})
 
 
 class _FakeSql:
-    def __init__(self, items):
+    def __init__(self, items, backup_runs=None):
         self._items = items
+        self._runs = backup_runs
 
     def instances(self):
         return _Instances(self._items)
 
-    def backups(self):
-        return _Backups()
+    def backupRuns(self):  # noqa: N802 — mirrors the sqladmin v1beta4 collection name
+        return _BackupRuns(self._runs)
 
 
 def test_compliant_sql_instance_enrolls_pass():
@@ -82,6 +86,141 @@ def test_sql_instance_processing_error_is_unknown():
     bad = {"name": "db", "region": "r", "settings": None}
     recs = _collect_sql(CFG, "run1", _FakeSql([bad]))
     assert any(r.assessment == "UNKNOWN" for r in recs)
+
+
+def test_sql_freshness_uses_backup_runs_not_attribute_error():
+    # Regression: sql.backups().list raised AttributeError on the deployed job.
+    # With a recent successful backupRun, freshness must read PASS (within RPO), not UNKNOWN.
+    from datetime import datetime, timezone
+
+    recent = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    inst = {"name": "db", "region": "europe-west1",
+            "settings": {"backupConfiguration": {
+                "enabled": True, "pointInTimeRecoveryEnabled": False,
+                "backupRetentionSettings": {"retainedBackups": 7}}}}
+    runs = [{"status": "SUCCESSFUL", "endTime": recent}]
+    recs = _collect_sql(CFG, "run1", _FakeSql([inst], backup_runs=runs))
+    fresh = [r for r in recs if r.source_endpoint == "sqladmin.backups.list"][0]
+    assert fresh.assessment == "PASS", fresh.raw_observation
+
+
+# --- Compute disk fakes -----------------------------------------------------
+
+
+class _Disks:
+    def __init__(self, agg):
+        self._agg = agg
+
+    def aggregatedList(self, project):  # noqa: N802 — mirrors compute API name
+        return _Resp({"items": self._agg})
+
+
+class _ResourcePolicies:
+    def __init__(self, policy):
+        self._policy = policy
+
+    def get(self, project, region, resourcePolicy):  # noqa: N803 — API kw name
+        return _Resp(self._policy)
+
+
+class _Snapshots:
+    def __init__(self, items):
+        self._items = items
+
+    def list(self, project):
+        return _Resp({"items": self._items})
+
+
+class _FakeCompute:
+    def __init__(self, agg, policy=None, snapshots=None):
+        self._agg, self._policy, self._snaps = agg, policy, snapshots or []
+
+    def disks(self):
+        return _Disks(self._agg)
+
+    def resourcePolicies(self):  # noqa: N802 — mirrors compute API name
+        return _ResourcePolicies(self._policy)
+
+    def snapshots(self):
+        return _Snapshots(self._snaps)
+
+
+_POLICY_URL = (
+    "https://www.googleapis.com/compute/v1/projects/p/regions/europe-west1/"
+    "resourcePolicies/aegis-snap-sched"
+)
+
+
+def test_scheduled_disk_resolves_policy_to_cp9_pass():
+    from datetime import datetime, timezone
+
+    from aegis.collectors.backup_restore import _collect_disks
+
+    agg = {"zones/europe-west1-b": {"disks": [
+        {"name": "aegis-disk-demo", "zone": "zones/europe-west1-b",
+         "resourcePolicies": [_POLICY_URL]}]}}
+    policy = {"snapshotSchedulePolicy": {
+        "retentionPolicy": {"maxRetentionDays": 7},
+        "schedule": {"dailySchedule": {"daysInCycle": 1}}}}
+    fresh_ts = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    snaps = [{"sourceDisk": ".../disks/aegis-disk-demo", "creationTimestamp": fresh_ts,
+              "status": "READY"}]
+    recs = _collect_disks(CFG, "run1", _FakeCompute(agg, policy, snaps))
+
+    cp9 = [r for r in recs if r.source_endpoint == "compute.resourcePolicies.get"][0]
+    assert cp9.assessment == "PASS"  # 7 copies >= 3, online, daily
+    assert cp9.raw_observation["retained_copies"] == 7
+    freshness = [r for r in recs if r.source_endpoint == "compute.snapshots.list"][0]
+    assert freshness.assessment == "PASS"  # snapshot age within RPO
+
+
+def test_unscheduled_disk_is_finding_and_cp9_fail():
+    from aegis.collectors.backup_restore import _collect_disks
+
+    agg = {"zones/europe-west1-b": {"disks": [
+        {"name": "naked-disk", "zone": "zones/europe-west1-b"}]}}
+    recs = _collect_disks(CFG, "run1", _FakeCompute(agg))
+    enroll = [r for r in recs if r.raw_observation.get("type") == "compute.Disk"][0]
+    assert enroll.assessment == "FINDING"  # backup-eligible, no schedule
+    cp9 = [r for r in recs if r.source_endpoint == "compute.resourcePolicies.get"][0]
+    assert cp9.assessment == "FAIL"
+
+
+def test_unreadable_snapshot_policy_is_unknown():
+    from aegis.collectors.backup_restore import _collect_disks
+
+    class _BoomPolicies:
+        def get(self, project, region, resourcePolicy):  # noqa: N803
+            raise RuntimeError("403")
+
+    class _Compute(_FakeCompute):
+        def resourcePolicies(self):  # noqa: N802
+            return _BoomPolicies()
+
+    agg = {"zones/europe-west1-b": {"disks": [
+        {"name": "d", "zone": "zones/europe-west1-b", "resourcePolicies": [_POLICY_URL]}]}}
+    recs = _collect_disks(CFG, "run1", _Compute(agg))
+    cp9 = [r for r in recs if r.source_endpoint == "compute.resourcePolicies.get"][0]
+    assert cp9.assessment == "UNKNOWN"  # loss of visibility on copy count → never PASS
+
+
+def test_restore_record_from_gcs(monkeypatch):
+    # Default source is gs://<bucket>/_restore/latest.json; loader maps a download to PASS.
+    import aegis.collectors.backup_restore as br
+
+    monkeypatch.delenv("AEGIS_RESTORE_RECORD", raising=False)
+    payload = {"restore": "success", "row_count_match": True, "elapsed_within_sla": True,
+               "src_instance": "aegis-sql-demo"}
+    seen = {}
+
+    def fake_load(src):
+        seen["src"] = src
+        return payload
+
+    monkeypatch.setattr(br, "_load_restore_record", fake_load)
+    recs = br._restore_record(CFG, "run1", None)
+    assert seen["src"] == "gs://b/_restore/latest.json"
+    assert recs[0].assessment == "PASS"
 
 
 def test_collect_with_failing_clients_is_unknown(monkeypatch):

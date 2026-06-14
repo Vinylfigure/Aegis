@@ -34,6 +34,10 @@ SEED_TABLE="${AEGIS_SEED_TABLE:-aegis_seed}"
 SLA_SECONDS="${AEGIS_RESTORE_SLA_SECONDS:-1800}"   # 30 min restore SLA
 
 RECORD_FILE="${AEGIS_RESTORE_RECORD:-/tmp/aegis_restore_record.json}"
+# Where the DEPLOYED collector ingests the restore record from (CP-9(2)). The Cloud Run
+# Job has no local /tmp, so the harness also uploads the emitted record here.
+EVIDENCE_BUCKET="${AEGIS_EVIDENCE_BUCKET:-aegis-evidence-${PROJECT}}"
+RESTORE_OBJECT="${AEGIS_RESTORE_OBJECT:-gs://${EVIDENCE_BUCKET}/_restore/latest.json}"
 
 # Tier / db-version for the throwaway instance. Kept small (cheap, fast to create).
 # Default to a small shared-core tier; override if the source uses a custom tier.
@@ -92,6 +96,15 @@ EOF
   # Best-effort persist; never let a write failure mask the real exit status.
   printf '%s\n' "$json" > "$RECORD_FILE" 2>/dev/null \
     || echo "WARN: could not write record to ${RECORD_FILE}" >&2
+  # Upload to the evidence bucket so the deployed collector can ingest it (CP-9(2)).
+  # Best-effort: a failed upload must not mask the restore's real exit status. This is
+  # the only write to the evidence bucket from the harness — a single object under
+  # _restore/, NOT an evidence record (those are written write-once by the collector SA).
+  if [[ -s "$RECORD_FILE" ]]; then
+    gcloud storage cp "$RECORD_FILE" "$RESTORE_OBJECT" --project "$PROJECT" >/dev/null 2>&1 \
+      && echo "[record] uploaded to ${RESTORE_OBJECT}" >&2 \
+      || echo "WARN: could not upload record to ${RESTORE_OBJECT}" >&2
+  fi
 }
 
 # --- Teardown (ALWAYS) -------------------------------------------------------

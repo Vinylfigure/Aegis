@@ -63,6 +63,21 @@ else
   echo "      instance ${SQL_INSTANCE} already exists — skipping create (root password unchanged)."
 fi
 
+# CP-6 / CP-9(5) offsite recoverability: store backups in a region SEPARATE from the
+# primary (europe-west1). A Cloud SQL backup location may be a region or multi-region;
+# the EU multi-region ("eu") is offsite from europe-west1 → offsite_region verdict PASS.
+# Idempotent: only patch when the current backup location differs.
+BACKUP_LOCATION="${AEGIS_SQL_BACKUP_LOCATION:-eu}"
+CUR_LOC="$(gcloud sql instances describe "$SQL_INSTANCE" --project "$PROJECT" \
+  --format='value(settings.backupConfiguration.location)' 2>/dev/null || true)"
+if [[ "$CUR_LOC" != "$BACKUP_LOCATION" ]]; then
+  echo "      setting cross-region backup location -> ${BACKUP_LOCATION} (was: ${CUR_LOC:-unset})..."
+  gcloud sql instances patch "$SQL_INSTANCE" --project "$PROJECT" \
+    --backup-location="$BACKUP_LOCATION" --quiet
+else
+  echo "      backup location already ${BACKUP_LOCATION} — skipping patch."
+fi
+
 echo "[2/4] Application database + seeded integrity-invariant table..."
 # Create the database (idempotent: skip if it already exists).
 if ! gcloud sql databases describe "$SQL_DB" --instance="$SQL_INSTANCE" --project "$PROJECT" >/dev/null 2>&1; then
