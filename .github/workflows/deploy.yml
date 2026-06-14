@@ -21,10 +21,12 @@ env:
   PROJECT: aegis-8472
   REGION: europe-west1
   IMAGE: europe-west1-docker.pkg.dev/aegis-8472/aegis/aegis
-  # Fleet boundary folder id (set by scripts/bootstrap_fleet.sh). Empty default keeps
-  # single-project (org-scope) behavior until the fleet exists; set to the folder id
-  # printed by bootstrap_fleet.sh to collect the whole fleet.
-  AEGIS_BOUNDARY_FOLDER: ""
+  # Fleet boundary folder id + explicit project list (from scripts/bootstrap_fleet.sh).
+  # AEGIS_BOUNDARY_FOLDER scopes discovery to the boundary (excludes unrelated org
+  # projects); AEGIS_PROJECTS drives per-project collection and guarantees the host is
+  # covered even though it was not moved into the folder.
+  AEGIS_BOUNDARY_FOLDER: "61123933329"
+  AEGIS_PROJECTS: "aegis-8472,aegis-app-noaudit-8472,aegis-app-nobackup-8472"
 
 jobs:
   deploy:
@@ -65,7 +67,7 @@ jobs:
             --command python --args=-m,aegis.run \
             --max-retries 1 --task-timeout 900 \
             "${SECRET_FLAG[@]}" \
-            --set-env-vars "AEGIS_PROJECT=${PROJECT},AEGIS_ORG_ID=681788728139,AEGIS_REGION=${REGION},AEGIS_EVIDENCE_BUCKET=aegis-evidence-${PROJECT},AEGIS_DATASET=aegis_evidence,AEGIS_TOPIC=aegis-runs,AEGIS_BOUNDARY_FOLDER=${AEGIS_BOUNDARY_FOLDER}"
+            --set-env-vars "^|^AEGIS_PROJECT=${PROJECT}|AEGIS_ORG_ID=681788728139|AEGIS_REGION=${REGION}|AEGIS_EVIDENCE_BUCKET=aegis-evidence-${PROJECT}|AEGIS_DATASET=aegis_evidence|AEGIS_TOPIC=aegis-runs|AEGIS_BOUNDARY_FOLDER=${AEGIS_BOUNDARY_FOLDER}|AEGIS_PROJECTS=${AEGIS_PROJECTS}"
 
       - name: Deploy event trigger — Cloud Run Service (debounced CAI-feed subscriber)
         run: |
