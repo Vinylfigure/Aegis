@@ -37,6 +37,28 @@ def _err(exc: Exception) -> dict:
     return {"error": type(exc).__name__, "detail": str(exc)[:200]}
 
 
+def _as_scope(parent: str) -> str:
+    """Coerce a scope argument into a CAI parent string.
+
+    Backward-compatible: a bare org id (no resource prefix) becomes
+    `organizations/<id>`; an already-qualified scope (`organizations/…`,
+    `folders/…`, `projects/…`) is passed through unchanged. This lets callers pass
+    either a raw org id (legacy) or a `Config.boundary_scope()` folder/org string.
+    """
+    if "/" in parent:
+        return parent
+    return f"organizations/{parent}"
+
+
+def project_ids(resources: list[DiscoveredResource]) -> list[str]:
+    """Distinct, sorted project ids across discovered resources (the fleet).
+
+    Derives the fleet from each resource's `.project` (so the host project is
+    included whenever it owns any in-scope resource). Empty projects are dropped.
+    """
+    return sorted({r.project for r in resources if r.project})
+
+
 def enumerate_org(
     organization_id: str,
     *,
@@ -44,18 +66,21 @@ def enumerate_org(
     asset_types: list[str] | None = None,
     asset_name: str | None = None,
 ) -> list[DiscoveredResource]:
-    """Enumerate in-scope assets across the org via CAI (deterministic).
+    """Enumerate in-scope assets across the boundary via CAI (deterministic).
 
-    `asset_types` narrows the enumeration to a single changed type for event-driven
-    scoped runs (default: the full C1 boundary). `asset_name` further filters to one
-    exact resource (the changed asset) so a scoped run touches just that resource.
+    `organization_id` is a scope parent: a bare org id (legacy) OR a qualified
+    `organizations/…` / `folders/…` / `projects/…` string (multi-project fleet
+    boundary via `Config.boundary_scope()`). `asset_types` narrows the enumeration
+    to a single changed type for event-driven scoped runs (default: the full C1
+    boundary). `asset_name` further filters to one exact resource (the changed
+    asset) so a scoped run touches just that resource.
     """
     if client is None:
         from google.cloud import asset_v1
 
         client = asset_v1.AssetServiceClient()
 
-    scope = f"organizations/{organization_id}"
+    scope = _as_scope(organization_id)
     out: list[DiscoveredResource] = []
     for r in client.search_all_resources(
         request={"scope": scope, "asset_types": asset_types or C1_ASSET_TYPES}
@@ -93,7 +118,7 @@ def list_api_count(
 
         client = asset_v1.AssetServiceClient()
 
-    parent = f"organizations/{organization_id}"
+    parent = _as_scope(organization_id)
     count = 0
     for asset in client.list_assets(
         request={

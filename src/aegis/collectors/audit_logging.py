@@ -270,20 +270,123 @@ def _read_detective_metrics(logging_metrics, project: str) -> dict:
 # --- orchestration -----------------------------------------------------------
 
 
+def _collect_project(
+    config: Config,
+    run_id: str,
+    cl: dict,
+    project: str,
+    region: str,
+) -> list[EvidenceRecord]:
+    """Per-PROJECT audit config: AU-2, data_access, CM-5, AU-5(2), SI-4.
+
+    Each read is already individually wrapped (its helper returns an error dict →
+    UNKNOWN) and the project block as a whole is re-wrapped by the caller so a denied
+    read for ONE project never drops the other projects' records. `Resource.project`
+    distinguishes every record so transitions stay keyed per project.
+    """
+    records: list[EvidenceRecord] = []
+
+    def res(rtype: str, rid: str, rregion: str = region) -> Resource:
+        return Resource(project=project, region=rregion, type=rtype, id=rid)
+
+    # AU-2 + data_access (Project asset).
+    ac = _read_audit_configs(cl["crm"], project)
+    records.append(
+        _make(config, run_id, "AU-2", ["FedRAMP-High:AU-2", "SOC2:CC7.2"],
+              res("project_audit_config", project),
+              "cloudresourcemanager.projects.getIamPolicy", ac, "AU-2")
+    )
+    if "error" not in ac:
+        lt = ac.get("_log_types", [])
+        da_raw = {"eligible": True, "data_read": "DATA_READ" in lt,
+                  "data_write": "DATA_WRITE" in lt}
+    else:
+        da_raw = {"error": ac["error"]}
+    records.append(
+        _make(config, run_id, "AU-2", ["FedRAMP-High:AU-2", "SOC2:C1.1"],
+              res("data_access_config", project),
+              "cloudresourcemanager.projects.getIamPolicy", da_raw, "data_access")
+    )
+
+    # CM-5 prevention — read IAM Deny + Org Policy guardrails (truthful FAIL if none)
+    prev_raw = _read_prevention(project, cl["iam"], cl["orgpolicy"])
+    records.append(
+        _make(config, run_id, "CM-5", ["FedRAMP-High:CM-5", "FedRAMP-High:AC-6(9)"],
+              res("preventive_guardrails", project),
+              "iam.policies.listPolicies+orgpolicy.policies.list", prev_raw, "prevention")
+    )
+
+    # AU-5(2) failure-alert policy exists
+    alert_raw = _read_alert_policies(cl["monitoring"], project)
+    records.append(
+        _make(config, run_id, "AU-5(2)", ["FedRAMP-High:AU-5(2)", "SOC2:CC7.2"],
+              res("monitoring_alert_policy", project),
+              "monitoring.alertPolicies.list", alert_raw, "AU-5(2)")
+    )
+
+    # SI-4 / CA-7 high-risk-change detective metrics present
+    det_raw = _read_detective_metrics(cl["logging_metrics"], project)
+    records.append(
+        _make(config, run_id, "SI-4", ["FedRAMP-High:SI-4", "FedRAMP-High:CA-7"],
+              res("logging_metric", project),
+              "logging.projects.metrics.list", det_raw, "detection_rule")
+    )
+    return records
+
+
+def _project_unknowns(config: Config, run_id: str, project: str, region: str,
+                      exc: Exception) -> list[EvidenceRecord]:
+    """One UNKNOWN per per-project control when that project's block fails wholesale.
+
+    A denied/failed read for ONE project becomes UNKNOWN for THAT project only —
+    never PASS, never dropped, and never affecting the other projects.
+    """
+    err = _err(exc)
+
+    def res(rtype: str, rid: str) -> Resource:
+        return Resource(project=project, region=region, type=rtype, id=rid)
+
+    return [
+        _make(config, run_id, "AU-2", ["FedRAMP-High:AU-2", "SOC2:CC7.2"],
+              res("project_audit_config", project),
+              "cloudresourcemanager.projects.getIamPolicy", err, "AU-2"),
+        _make(config, run_id, "AU-2", ["FedRAMP-High:AU-2", "SOC2:C1.1"],
+              res("data_access_config", project),
+              "cloudresourcemanager.projects.getIamPolicy", err, "data_access"),
+        _make(config, run_id, "CM-5", ["FedRAMP-High:CM-5", "FedRAMP-High:AC-6(9)"],
+              res("preventive_guardrails", project),
+              "iam.policies.listPolicies+orgpolicy.policies.list", err, "prevention"),
+        _make(config, run_id, "AU-5(2)", ["FedRAMP-High:AU-5(2)", "SOC2:CC7.2"],
+              res("monitoring_alert_policy", project),
+              "monitoring.alertPolicies.list", err, "AU-5(2)"),
+        _make(config, run_id, "SI-4", ["FedRAMP-High:SI-4", "FedRAMP-High:CA-7"],
+              res("logging_metric", project),
+              "logging.projects.metrics.list", err, "detection_rule"),
+    ]
+
+
 def collect(
     config: Config,
     run_id: str,
     *,
     clients: dict | None = None,
     scope: dict | None = None,
+    projects: list[str] | None = None,
 ) -> list[EvidenceRecord]:
-    """Collect Collector-1 evidence for the configured project (read-only).
+    """Collect Collector-1 evidence across the project fleet (read-only).
 
     Returns stamped EvidenceRecords (PASS/FAIL/UNKNOWN). Pass `clients` to inject
     fakes in tests; otherwise real read-only GCP clients are built. When `scope`
     is set (event-driven run), only the sections matching the changed asset type
     are collected — and nothing at all for non-audit asset types (e.g. SQL/disk),
     so a scoped run is narrow and fast.
+
+    ORG-LEVEL controls (AU-6 org sink, the central-log-bucket trio AU-11/SC-28(1)/
+    AU-9(4), and AU-9(3) evidence integrity) are evidenced ONCE for the host project.
+    PER-PROJECT controls (AU-2, data_access, CM-5, AU-5(2), SI-4) are evaluated for
+    EVERY project in `projects` (default `[config.project]`). Each project's block is
+    independently wrapped: a denied/failed read for one project becomes UNKNOWN for
+    that project only, never dropping the others.
     """
     scope_type = scope.get("asset_type") if scope else None
     if scope_type is not None and scope_type not in AUDIT_ASSET_TYPES:
@@ -296,30 +399,13 @@ def collect(
     project = config.project
     region = config.region or "global"
     central = f"aegis-central-logs-{project}"
+    fleet = projects or [project]
     records: list[EvidenceRecord] = []
 
     def res(rtype: str, rid: str, rregion: str = region) -> Resource:
         return Resource(project=project, region=rregion, type=rtype, id=rid)
 
-    # AU-2 + data_access + AU-5(2) + SI-4 are project-level config (Project asset).
-    if want(_PROJECT):
-        ac = _read_audit_configs(cl["crm"], project)
-        records.append(
-            _make(config, run_id, "AU-2", ["FedRAMP-High:AU-2", "SOC2:CC7.2"],
-                  res("project_audit_config", project),
-                  "cloudresourcemanager.projects.getIamPolicy", ac, "AU-2")
-        )
-        if "error" not in ac:
-            lt = ac.get("_log_types", [])
-            da_raw = {"eligible": True, "data_read": "DATA_READ" in lt,
-                      "data_write": "DATA_WRITE" in lt}
-        else:
-            da_raw = {"error": ac["error"]}
-        records.append(
-            _make(config, run_id, "AU-2", ["FedRAMP-High:AU-2", "SOC2:C1.1"],
-                  res("data_access_config", project),
-                  "cloudresourcemanager.projects.getIamPolicy", da_raw, "data_access")
-        )
+    # --- ORG-LEVEL SINGLETONS (emitted ONCE, not per project) -----------------
 
     # AU-6 export completeness (org aggregated sink — LogSink asset).
     if want(_SINK):
@@ -358,29 +444,13 @@ def collect(
                   "storage.objects.get+buckets.get", integ_raw, "AU-9(3)")
         )
 
+    # --- PER-PROJECT CONTROLS (one set per project in the fleet) ---------------
+    # AU-2 + data_access + CM-5 + AU-5(2) + SI-4 are project-level config (Project asset).
     if want(_PROJECT):
-        # CM-5 prevention — read IAM Deny + Org Policy guardrails (truthful FAIL if none)
-        prev_raw = _read_prevention(project, cl["iam"], cl["orgpolicy"])
-        records.append(
-            _make(config, run_id, "CM-5", ["FedRAMP-High:CM-5", "FedRAMP-High:AC-6(9)"],
-                  res("preventive_guardrails", project),
-                  "iam.policies.listPolicies+orgpolicy.policies.list", prev_raw, "prevention")
-        )
-
-        # AU-5(2) failure-alert policy exists
-        alert_raw = _read_alert_policies(cl["monitoring"], project)
-        records.append(
-            _make(config, run_id, "AU-5(2)", ["FedRAMP-High:AU-5(2)", "SOC2:CC7.2"],
-                  res("monitoring_alert_policy", project),
-                  "monitoring.alertPolicies.list", alert_raw, "AU-5(2)")
-        )
-
-        # SI-4 / CA-7 high-risk-change detective metrics present
-        det_raw = _read_detective_metrics(cl["logging_metrics"], project)
-        records.append(
-            _make(config, run_id, "SI-4", ["FedRAMP-High:SI-4", "FedRAMP-High:CA-7"],
-                  res("logging_metric", project),
-                  "logging.projects.metrics.list", det_raw, "detection_rule")
-        )
+        for proj in fleet:
+            try:
+                records += _collect_project(config, run_id, cl, proj, region)
+            except Exception as exc:  # noqa: BLE001 — one project failing → its records UNKNOWN
+                records += _project_unknowns(config, run_id, proj, region, exc)
 
     return records
