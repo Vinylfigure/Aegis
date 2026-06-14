@@ -17,8 +17,18 @@ from datetime import datetime, timezone
 from aegis.alerting import alert_transitions, compute_transitions
 from aegis.collectors import audit_logging, backup_restore
 from aegis.config import Config, load_config
-from aegis.discovery import discover, project_ids
-from aegis.evidence.reconcile import build_run_digest, reconcile, run_state
+from aegis.discovery import (
+    data_access_eligible_projects,
+    discover,
+    project_ids,
+    project_regions,
+)
+from aegis.evidence.reconcile import (
+    build_run_digest,
+    population_findings,
+    reconcile,
+    run_state,
+)
 from aegis.evidence.store import index_record, write_record
 from aegis.schema import canonical_json
 
@@ -120,10 +130,16 @@ def run(config: Config | None = None) -> dict:
         projects = sorted({*projects, config.project})
     print(f"[aegis] fleet projects={projects}")
 
+    # Data Access logging scope (Assumption 3): projects holding a regulated-labelled
+    # data store. Label-driven — an unlabelled store is honestly out of scope.
+    da_eligible = data_access_eligible_projects(resources)
+
     # 2. Collectors (1: audit logging & retention; 2: backup & restore). Per-project
     #    controls run for every fleet project; org-level singletons once. Scope, when
     #    set, makes each collector emit only the records for the changed asset type.
-    records = audit_logging.collect(config, run_id, scope=scope, projects=projects)
+    records = audit_logging.collect(
+        config, run_id, scope=scope, projects=projects, data_access_eligible=da_eligible
+    )
     records += backup_restore.collect(config, run_id, scope=scope, projects=projects)
 
     # 3. Write WORM + index BQ
@@ -144,17 +160,27 @@ def run(config: Config | None = None) -> dict:
     unknown_count = sum(1 for r in records if r.assessment == "UNKNOWN")
     unaccounted = abs(cai_count - second_count)
 
-    # Light per-project completeness: which fleet projects produced ≥1 record. A
-    # boundary project with NO records is surfaced (it is named, never silently dropped).
-    # ReconciliationRecord's frozen schema has no projects field, so this stays a run-
-    # level note (no schema change) — passed to reconcile as named unenrolled findings.
-    covered = {r.resource.project for r in records}
-    uncovered = sorted(p for p in projects if p not in covered)
-    if uncovered:
-        print(f"[aegis] WARNING: fleet projects with no records: {uncovered}")
-    findings = [{"finding": "project_uncovered", "project": p} for p in uncovered]
+    # Completeness, keyed by project AND by (project × region) — the exercise names
+    # regions explicitly. A fleet project, or a boundary (project, region) holding
+    # in-scope resources, that produced NO record is a population gap → run FAIL (it
+    # is named, never silently dropped). Asserted only on a full sweep: a scoped event
+    # run covers a single changed asset and is never org-wide completeness. Findings
+    # ride in the frozen ReconciliationRecord's free-form list (no schema change).
+    covered_projects = {r.resource.project for r in records}
+    covered_pr = {
+        (r.resource.project, r.resource.region)
+        for r in records
+        if r.resource.region and r.resource.region != "global"
+    }
+    findings, population_gaps = population_findings(
+        projects, covered_projects, project_regions(resources), covered_pr,
+        scoped=bool(scope),
+    )
+    if population_gaps:
+        print(f"[aegis] WARNING: completeness gaps: {findings}")
+
     recon = reconcile(run_id, cai_count, second_count, boundary, findings)
-    state = run_state(unaccounted, unknown_count)
+    state = run_state(unaccounted, unknown_count, population_gaps)
     if scope:
         # A scoped event run reconciles ONLY the changed subset — it must never be
         # read as org-wide completeness. The hourly full sweep remains that proof.
@@ -189,7 +215,8 @@ def run(config: Config | None = None) -> dict:
         "state": state,
         "scope": scope,  # None for a full sweep; the changed asset for an event run
         "projects": len(projects),
-        "projects_covered": len(covered & set(projects)),
+        "projects_covered": len(covered_projects & set(projects)),
+        "regions_covered": len(covered_pr),
         "pass": sum(1 for r in records if r.assessment == "PASS"),
         "fail": sum(1 for r in records if r.assessment == "FAIL"),
         "unknown": unknown_count,

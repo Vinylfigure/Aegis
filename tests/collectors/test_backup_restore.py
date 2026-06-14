@@ -204,6 +204,32 @@ def test_unreadable_snapshot_policy_is_unknown():
     assert cp9.assessment == "UNKNOWN"  # loss of visibility on copy count → never PASS
 
 
+def test_disk_encryption_cp9_8_google_managed_pass():
+    # Compute parity: every disk emits a CP-9(8) encryption record (snapshots inherit
+    # disk encryption). Google-managed FIPS key → PASS.
+    from aegis.collectors.backup_restore import _collect_disks
+
+    agg = {"zones/europe-west1-b": {"disks": [
+        {"name": "naked-disk", "zone": "zones/europe-west1-b"}]}}
+    recs = _collect_disks(CFG, "run1", _FakeCompute(agg))
+    enc = [r for r in recs if r.control_id == "CP-9(8)"]
+    assert len(enc) == 1
+    assert enc[0].assessment == "PASS"
+    assert enc[0].raw_observation["kms"] == "google-managed"
+
+
+def test_disk_encryption_cp9_8_cmek_pass():
+    from aegis.collectors.backup_restore import _collect_disks
+
+    agg = {"zones/europe-west1-b": {"disks": [
+        {"name": "cmek-disk", "zone": "zones/europe-west1-b",
+         "diskEncryptionKey": {"kmsKeyName": "projects/p/locations/eu/keyRings/k/cryptoKeys/c"}}]}}
+    recs = _collect_disks(CFG, "run1", _FakeCompute(agg))
+    enc = [r for r in recs if r.control_id == "CP-9(8)"][0]
+    assert enc.assessment == "PASS"
+    assert enc.raw_observation["kms"] == "customer-managed"
+
+
 def test_restore_record_from_gcs(monkeypatch):
     # Default source is gs://<bucket>/_restore/latest.json; loader maps a download to PASS.
     import aegis.collectors.backup_restore as br

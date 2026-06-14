@@ -275,6 +275,29 @@ else
   echo "      Compute disk ${DISK_C} already exists in ${PROJECT_C} — skipping create."
 fi
 
+# --- Data Access logging scope (Assumption 3): label-driven 3-way demo ---------
+# The `data-classification=regulated` label decides which projects are IN SCOPE for
+# Data Access logging (a project is eligible iff it holds a regulated data store).
+# Engineer Compliant / Caught / Excluded so the label visibly gates scope BOTH ways:
+#   A (host): regulated + logging ON  -> data_access PASS  (compliant in-scope)
+#   B       : regulated + logging OFF -> data_access FAIL  (CAUGHT: eligible + off)
+#   C       : UNLABELLED              -> data_access PASS  (excluded: out of scope)
+# (--update-labels is idempotent. The host SQL is created by bootstrap_backup_targets.sh;
+#  if it is absent we WARN and continue — re-run this after the host SQL exists.)
+HOST_SQL="${AEGIS_SQL_INSTANCE:-aegis-sql-demo}"
+echo "      labelling regulated data stores (A=${HOST_SQL}, B=${SQL_B}); leaving C=${SQL_C} UNLABELLED..."
+for PR in "${PROJECT}:${HOST_SQL}" "${PROJECT_B}:${SQL_B}"; do
+  pr_project="${PR%%:*}"; pr_sql="${PR##*:}"
+  if gcloud sql instances describe "$pr_sql" --project "$pr_project" >/dev/null 2>&1; then
+    # validate: `gcloud sql instances patch <i> --update-labels=k=v`
+    gcloud sql instances patch "$pr_sql" --project "$pr_project" \
+      --update-labels=data-classification=regulated --quiet >/dev/null
+    echo "        labelled ${pr_project}/${pr_sql} data-classification=regulated."
+  else
+    echo "  ! WARN: ${pr_project}/${pr_sql} not found — skipping label (run bootstrap_backup_targets.sh for the host SQL first)." >&2
+  fi
+done
+
 # ---------------------------------------------------------------------------
 echo "[5/6] Collector SA -> FOLDER-level READ (covers every project incl. future ones)..."
 # Granting at the FOLDER means new projects dropped into it inherit the read surface
@@ -303,6 +326,8 @@ cat <<EOF
                     Cloud SQL ${SQL_B} (compliant: backups ON, PITR, retention=7, backup-location=eu)
   Project C       : ${PROJECT_C}  audit ON  · backups OFF  -> AU-2 PASS · CP-9 FAIL + enrollment FINDING
                     Cloud SQL ${SQL_C} (--no-backup), Compute disk ${DISK_C} (no snapshot schedule)
+  Data Access labels   : A=${HOST_SQL} + B=${SQL_B} -> data-classification=regulated (IN SCOPE);
+                         C=${SQL_C} UNLABELLED (out of scope) -> data_access PASS(A) · FAIL(B) · PASS(C)
   Collector folder IAM : cloudsql.viewer, compute.viewer, iam.securityReviewer, orgpolicy.policyViewer
 
   >>> Set these so deployed runs collect the whole fleet:
