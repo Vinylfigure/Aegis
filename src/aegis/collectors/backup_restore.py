@@ -67,17 +67,22 @@ def _sql_instances(sql, project: str) -> list[dict]:
     return sql.instances().list(project=project).execute().get("items", [])
 
 
-def _latest_backup_age_h(sql, project: str, instance: str) -> float | None:
+def _latest_backup_age_h(sql, project: str, instance: str):
+    """Age-in-hours (float), None if no successful backup, or {'error':...} on API failure.
+
+    An API failure is distinct from 'no backup': the former must become UNKNOWN (loss of
+    visibility), never a synthesized PASS — so it returns an error dict the caller propagates.
+    """
     try:
         items = sql.backups().list(project=project, instance=instance).execute().get("items", [])
-        done = [b for b in items if b.get("status") == "SUCCESSFUL" and b.get("endTime")]
-        if not done:
-            return None
-        latest = max(done, key=lambda b: b["endTime"])
-        end = datetime.fromisoformat(latest["endTime"].replace("Z", "+00:00"))
-        return (datetime.now(timezone.utc) - end).total_seconds() / 3600.0
-    except Exception:  # noqa: BLE001 — freshness unknown → caller emits an UNKNOWN aspect
+    except Exception as exc:  # noqa: BLE001 — API error → UNKNOWN, never silent PASS
+        return _err(exc)
+    done = [b for b in items if b.get("status") == "SUCCESSFUL" and b.get("endTime")]
+    if not done:
         return None
+    latest = max(done, key=lambda b: b["endTime"])
+    end = datetime.fromisoformat(latest["endTime"].replace("Z", "+00:00"))
+    return (datetime.now(timezone.utc) - end).total_seconds() / 3600.0
 
 
 def _collect_sql(config, run_id, sql) -> list[EvidenceRecord]:
@@ -93,62 +98,70 @@ def _collect_sql(config, run_id, sql) -> list[EvidenceRecord]:
         ]
 
     for inst in instances:
-        name = inst.get("name", "?")
-        region = inst.get("region", "global")
-        res = Resource(project, region, "sqladmin.Instance", name)
-        settings = inst.get("settings", {})
-        bc = settings.get("backupConfiguration", {})
-        ref = ["FedRAMP-High:CP-9", "SOC2:A1.2"]
+        try:
+            records += _one_sql_instance(config, run_id, sql, inst)
+        except Exception as exc:  # noqa: BLE001 — one instance failing → UNKNOWN, never drop the run
+            name, region = inst.get("name", "?"), inst.get("region", "global")
+            records.append(_make(config, run_id, "CP-9", ["FedRAMP-High:CP-9"],
+                                 Resource(project, region, "sqladmin.Instance", name),
+                                 "sqladmin.instances.get", _err(exc), "enrollment"))
+    return records
 
-        # enrollment (type-driven: must have backups)
-        enroll = {"type": "sqladmin.Instance",
-                  "backup_config": "on" if bc.get("enabled") else "none"}
-        records.append(_make(config, run_id, "CP-9", ref, res,
-                             "sqladmin.instances.get", enroll, "enrollment"))
 
-        # CP-9 copy posture
-        retained = (bc.get("backupRetentionSettings", {}) or {}).get("retainedBackups", 0)
-        pitr = bool(bc.get("pointInTimeRecoveryEnabled") or bc.get("binaryLogEnabled"))
-        cp9 = {
-            "retained_copies": retained, "online": 1 if bc.get("enabled") else 0,
-            "schedule": "daily" if bc.get("enabled") else "",
-            "automated": bool(bc.get("enabled")), "pitr": pitr,
-            "dest": bc.get("location") or region,
-        }
-        records.append(_make(config, run_id, "CP-9", ref, res,
-                             "sqladmin.instances.get", cp9, "CP-9"))
+def _one_sql_instance(config, run_id, sql, inst) -> list[EvidenceRecord]:
+    project = config.project
+    records: list[EvidenceRecord] = []
+    name = inst.get("name", "?")
+    region = inst.get("region", "global")
+    res = Resource(project, region, "sqladmin.Instance", name)
+    bc = inst.get("settings", {}).get("backupConfiguration", {})
+    ref = ["FedRAMP-High:CP-9", "SOC2:A1.2"]
 
-        # freshness (PITR-aware)
-        age = _latest_backup_age_h(sql, project, name)
-        if age is None and not pitr:
-            fresh: dict = {"error": "no_successful_backup_found"}
-        else:
-            fresh = {"last_backup_age_h": age if age is not None else float("inf"),
-                     "rpo_h": RPO_HOURS, "pitr": pitr, "binlog_current": pitr}
-        records.append(_make(config, run_id, "CP-9",
-                             ["FedRAMP-High:CP-9", "FedRAMP-High:CP-6(2)"],
-                             res, "sqladmin.backups.list", fresh, "CP-9:freshness"))
+    # enrollment (type-driven: must have backups)
+    enroll = {"type": "sqladmin.Instance", "backup_config": "on" if bc.get("enabled") else "none"}
+    records.append(_make(config, run_id, "CP-9", ref, res,
+                         "sqladmin.instances.get", enroll, "enrollment"))
 
-        # retention count
-        ret = {"retained_backups": retained, "required_backups": REQUIRED_RETAINED_BACKUPS}
-        records.append(_make(config, run_id, "CP-9",
-                             ["FedRAMP-High:CP-9", "FedRAMP-High:SI-12"],
-                             res, "sqladmin.instances.get", ret, "backup_retention"))
+    # CP-9 copy posture
+    retained = (bc.get("backupRetentionSettings", {}) or {}).get("retainedBackups", 0)
+    pitr = bool(bc.get("pointInTimeRecoveryEnabled") or bc.get("binaryLogEnabled"))
+    cp9 = {
+        "retained_copies": retained, "online": 1 if bc.get("enabled") else 0,
+        "schedule": "daily" if bc.get("enabled") else "",
+        "automated": bool(bc.get("enabled")), "pitr": pitr,
+        "dest": bc.get("location") or region,
+    }
+    records.append(_make(config, run_id, "CP-9", ref, res,
+                         "sqladmin.instances.get", cp9, "CP-9"))
 
-        # encryption (CP-9(8))
-        cmek = bool(inst.get("diskEncryptionConfiguration", {}).get("kmsKeyName"))
-        enc = {"kms": "customer-managed" if cmek else "google-managed",
-               "fips_validated": True, "required_cmek": False}
-        records.append(_make(config, run_id, "CP-9(8)",
-                             ["FedRAMP-High:CP-9(8)", "FedRAMP-High:SC-28"],
-                             res, "sqladmin.instances.get", enc, "CP-9(8)"))
+    # freshness (PITR-aware). An API error → UNKNOWN; 'no backup' is distinct.
+    age = _latest_backup_age_h(sql, project, name)
+    if isinstance(age, dict):  # backups.list API failure → loss of visibility → UNKNOWN
+        fresh: dict = age
+    elif age is None and not pitr:
+        fresh = {"error": "no_successful_backup_found"}
+    else:
+        fresh = {"last_backup_age_h": age if age is not None else float("inf"),
+                 "rpo_h": RPO_HOURS, "pitr": pitr, "binlog_current": pitr}
+    records.append(_make(config, run_id, "CP-9", ["FedRAMP-High:CP-9", "FedRAMP-High:CP-6(2)"],
+                         res, "sqladmin.backups.list", fresh, "CP-9:freshness"))
 
-        # offsite / region-separated
-        offsite = {"backup_region": bc.get("location") or "", "primary_region": region}
-        records.append(_make(config, run_id, "CP-6",
-                             ["FedRAMP-High:CP-6", "FedRAMP-High:CP-9(5)"],
-                             res, "sqladmin.instances.get", offsite, "offsite_region"))
+    # retention count
+    ret = {"retained_backups": retained, "required_backups": REQUIRED_RETAINED_BACKUPS}
+    records.append(_make(config, run_id, "CP-9", ["FedRAMP-High:CP-9", "FedRAMP-High:SI-12"],
+                         res, "sqladmin.instances.get", ret, "backup_retention"))
 
+    # encryption (CP-9(8))
+    cmek = bool(inst.get("diskEncryptionConfiguration", {}).get("kmsKeyName"))
+    enc = {"kms": "customer-managed" if cmek else "google-managed",
+           "fips_validated": True, "required_cmek": False}
+    records.append(_make(config, run_id, "CP-9(8)", ["FedRAMP-High:CP-9(8)", "FedRAMP-High:SC-28"],
+                         res, "sqladmin.instances.get", enc, "CP-9(8)"))
+
+    # offsite / region-separated
+    offsite = {"backup_region": bc.get("location") or "", "primary_region": region}
+    records.append(_make(config, run_id, "CP-6", ["FedRAMP-High:CP-6", "FedRAMP-High:CP-9(5)"],
+                         res, "sqladmin.instances.get", offsite, "offsite_region"))
     return records
 
 
@@ -169,22 +182,28 @@ def _collect_disks(config, run_id, compute) -> list[EvidenceRecord]:
 
     for scope, payload in agg.items():
         for disk in payload.get("disks", []):
-            name = disk.get("name", "?")
-            zone = (disk.get("zone", "") or scope).rsplit("/", 1)[-1]
-            res = Resource(project, zone, "compute.Disk", name)
-            has_schedule = bool(disk.get("resourcePolicies"))
-            ref = ["FedRAMP-High:CP-9", "SOC2:A1.2"]
+            try:
+                name = disk.get("name", "?")
+                zone = (disk.get("zone", "") or scope).rsplit("/", 1)[-1]
+                res = Resource(project, zone, "compute.Disk", name)
+                has_schedule = bool(disk.get("resourcePolicies"))
+                ref = ["FedRAMP-High:CP-9", "SOC2:A1.2"]
 
-            records.append(_make(config, run_id, "CP-9", ref, res,
-                                 "compute.disks.aggregatedList",
-                                 {"type": "compute.Disk",
-                                  "backup_config": "on" if has_schedule else "none"},
-                                 "enrollment"))
-            cp9 = {"retained_copies": 1 if has_schedule else 0, "online": 0,
-                   "schedule": "daily" if has_schedule else "",
-                   "automated": has_schedule, "pitr": False, "dest": zone}
-            records.append(_make(config, run_id, "CP-9", ref, res,
-                                 "compute.disks.aggregatedList", cp9, "CP-9"))
+                records.append(_make(config, run_id, "CP-9", ref, res,
+                                     "compute.disks.aggregatedList",
+                                     {"type": "compute.Disk",
+                                      "backup_config": "on" if has_schedule else "none"},
+                                     "enrollment"))
+                cp9 = {"retained_copies": 1 if has_schedule else 0, "online": 0,
+                       "schedule": "daily" if has_schedule else "",
+                       "automated": has_schedule, "pitr": False, "dest": zone}
+                records.append(_make(config, run_id, "CP-9", ref, res,
+                                     "compute.disks.aggregatedList", cp9, "CP-9"))
+            except Exception as exc:  # noqa: BLE001 — one disk failing → UNKNOWN, never drop
+                records.append(_make(config, run_id, "CP-9", ["FedRAMP-High:CP-9"],
+                                     Resource(project, "global", "compute.Disk",
+                                              disk.get("name", "?")),
+                                     "compute.disks.aggregatedList", _err(exc), "enrollment"))
     return records
 
 
@@ -208,8 +227,16 @@ def _restore_record(config, run_id, restore_record: dict | None) -> list[Evidenc
 def collect(config: Config, run_id: str, *, clients: dict | None = None,
             restore_record: dict | None = None) -> list[EvidenceRecord]:
     """Collect Collector-2 backup/restore evidence (read-only)."""
-    cl = clients or _clients()
     records: list[EvidenceRecord] = []
+    try:
+        cl = clients or _clients()
+    except Exception as exc:  # noqa: BLE001 — client/ADC failure → UNKNOWN, never raise out
+        p = config.project
+        records.append(_make(config, run_id, "CP-9", ["FedRAMP-High:CP-9"],
+                             Resource(p, "global", "sqladmin.Instance", "*"),
+                             "sqladmin/compute client init", _err(exc), "enrollment"))
+        records += _restore_record(config, run_id, restore_record)
+        return records
     records += _collect_sql(config, run_id, cl["sql"])
     records += _collect_disks(config, run_id, cl["compute"])
     records += _restore_record(config, run_id, restore_record)

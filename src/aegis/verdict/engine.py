@@ -219,8 +219,10 @@ def backup_retention(raw: dict) -> Verdict:
     """CP-9/SI-12: backup retention meets the required retention policy."""
     if _is_error(raw):
         return _unknown(raw)
+    required = raw.get("required_backups")
+    if not required:  # missing/zero policy floor must not produce a false PASS
+        return "UNKNOWN", "required_backups policy parameter absent — never PASS"
     retained = raw.get("retained_backups", 0)
-    required = raw.get("required_backups", 0)
     if retained >= required:
         return "PASS", f"retained {retained} ≥ policy {required}"
     return "FAIL", f"retained {retained} < required {required}"

@@ -87,6 +87,7 @@ CASES = [
     ("backup_retention", {"retained_backups": 30, "required_backups": 14}, "PASS"),
     ("backup_retention", {"retained_backups": 7, "required_backups": 14}, "FAIL"),
     ("backup_retention", {"status_code": 403}, "UNKNOWN"),
+    ("backup_retention", {"retained_backups": 5}, "UNKNOWN"),  # missing policy floor → never PASS
     # backup_encryption (CP-9(8)/SC-13/SC-28)
     ("CP-9(8)", {"kms": "google-managed", "fips_validated": True}, "PASS"),
     ("CP-9(8)", {"kms": "none", "required_cmek": True}, "FAIL"),
