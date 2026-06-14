@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(gcloud config get-value:*)",
+      "Bash(gcloud config list:*)",
+      "Bash(gcloud auth list:*)",
+      "Bash(gcloud projects describe:*)",
+      "Bash(gcloud projects list:*)",
+      "Bash(gcloud services list:*)",
+      "Bash(gcloud * describe:*)",
+      "Bash(gcloud * list:*)",
+      "Bash(gcloud iam service-accounts list:*)",
+      "Bash(bq show:*)",
+      "Bash(bq ls:*)",
+      "Bash(bash scripts/verify_gcp.sh)",
+      "Bash(bash scripts/bootstrap_gcp.sh)",
+      "Bash(.venv/bin/python -m pytest:*)",
+      "Bash(.venv/bin/ruff:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)"
+    ],
+    "deny": [
+      "Bash(gcloud * delete:*)",
+      "Bash(gcloud * update:*)",
+      "Bash(gcloud * create:*)",
+      "Bash(gcloud * set-iam-policy:*)",
+      "Bash(gcloud * add-iam-policy-binding:*)",
+      "Bash(gcloud * remove-iam-policy-binding:*)",
+      "Bash(gcloud services disable:*)",
+      "Bash(gsutil rm:*)",
+      "Bash(gsutil rb:*)",
+      "Bash(bq rm:*)",
+      "Read(./**/*-key.json)",
+      "Read(./**/*service-account*.json)",
+      "Read(**/application_default_credentials.json)",
+      "Read(./**/.env)",
+      "Read(./**/.env.*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Read|Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ${CLAUDE_PROJECT_DIR}/.claude/hooks/pre_tool_use.py"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ${CLAUDE_PROJECT_DIR}/.claude/hooks/post_tool_use.py"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ${CLAUDE_PROJECT_DIR}/.claude/hooks/stop.py"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ${CLAUDE_PROJECT_DIR}/.claude/hooks/stop.py"
+          }
+        ]
+      }
+    ]
+  }
+}

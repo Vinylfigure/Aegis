@@ -1,0 +1,20 @@
+---
+description: Aegis determinism & read-only contract for runtime code
+globs: ["src/**/*.py", "tests/**/*.py"]
+alwaysApply: true
+---
+
+# Determinism (runtime contract — see AGENTS.md)
+
+Aegis has **zero LLM in the runtime**. Discovery, collection, and verdicts are
+deterministic Python. Never introduce a model call into the evidence/verdict path.
+
+- **Verdicts are PURE functions** of `raw_observation` (`src/aegis/verdict/engine.py`):
+  no I/O, no `datetime.now`/`time`, no `random`, no network/GCP calls, no global mutation.
+  Recomputable at read time. Every verdict returns `(assessment, reason)` with a non-empty
+  reason naming the control parameter.
+- **Collectors are READ-ONLY & idempotent** — only `get`/`list`/`describe` GCP calls.
+- **UNKNOWN is first-class, never silent.** Any 401/403/429 or `{"error": ...}` → UNKNOWN,
+  never PASS. Rate-limited reads back off, then become UNKNOWN — never dropped.
+- Add new cases to `tests/verdict/test_verdict_examples.py` (PASS + FAIL + 403→UNKNOWN).
+- Use the `scaffold-collector` workflow; keep verdict logic in the engine + registry.
