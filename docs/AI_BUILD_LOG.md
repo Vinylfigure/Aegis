@@ -31,6 +31,13 @@ via the `ai-build-log` skill. **No secrets or non-public data ever appears here.
   items + the exercise-mandated "backups encrypted" disk parity. Verified by running the full
   suite green (163 passed) with `data_access_eligible=None` back-compat preserving the prior
   single-project behaviour.
+  - **Caught flag-track hallucination (live):** the fleet-label step emitted
+    `gcloud sql instances patch … --update-labels=…`, which **failed at runtime** —
+    `--update-labels` on `sql instances` is **beta-only**, not GA. Caught by *running* the
+    allowlisted script (not by trusting the generated flag); fixed to `gcloud beta sql instances
+    patch`, re-ran idempotently, and both A+B SQL instances are now labelled `regulated`
+    (C left unlabelled) — the 3-way grid is live. Classic "AI got the release track wrong";
+    the guard is execution + the `# validate:` flag-spelling convention, not recall.
 - **Risk mitigated:** *AI scope-creep / over-engineering* — an agent eager to "close every gap"
   inflates a take-home beyond what's asked. Guard: an explicit requirement-traceability table
   (candidate → exact exercise clause → in/out) before any code, plus the user's "identify scope
