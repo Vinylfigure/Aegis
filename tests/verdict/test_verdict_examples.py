@@ -34,19 +34,55 @@ CASES = [
     ("CP-9", {"retained_copies": 3, "online": 1, "schedule": "daily"}, "PASS"),
     ("CP-9", {"automated": True, "pitr": True, "dest": "dual-region", "online": 1}, "PASS"),
     ("CP-9", {"retained_copies": 1, "pitr": False}, "FAIL"),
+    ("CP-9", {"status_code": 403}, "UNKNOWN"),
     ("CP-9:freshness", {"last_backup_age_h": 30, "rpo_h": 24, "pitr": False}, "FAIL"),
     (
         "CP-9:freshness",
         {"last_backup_age_h": 30, "rpo_h": 24, "pitr": True, "binlog_current": True},
         "PASS",
     ),
+    ("CP-9:freshness", {"status_code": 403}, "UNKNOWN"),
     (
         "CP-9(2)",
         {"restore": "success", "row_count_match": True, "elapsed_within_sla": True},
         "PASS",
     ),
+    ("CP-9(2)", {"restore": "fail", "row_count_match": True, "elapsed_within_sla": True}, "FAIL"),
+    ("CP-9(2)", {"restore": "success", "row_count_match": False, "elapsed_within_sla": True}, "FAIL"),
+    ("CP-9(2)", {"status_code": 403}, "UNKNOWN"),
+    ("completeness", {"cai": 42, "list_api": 42}, "PASS"),
     ("completeness", {"cai": 42, "list_api": 41}, "FAIL"),
+    ("completeness", {"status_code": 403}, "UNKNOWN"),
+    ("enrollment", {"type": "sqladmin.Instance", "backup_config": "daily"}, "PASS"),
     ("enrollment", {"type": "sqladmin.Instance", "backup_config": "none"}, "FINDING"),
+    ("enrollment", {"status_code": 403}, "UNKNOWN"),
+    # UNKNOWN rows for the remaining pre-existing controls (loss-of-visibility contract)
+    ("AU-11", {"status_code": 403}, "UNKNOWN"),
+    ("SC-28(1)", {"error": "PermissionDenied"}, "UNKNOWN"),
+    ("AU-9(3)", {"status_code": 403}, "UNKNOWN"),
+    ("sink", {"status_code": 403}, "UNKNOWN"),
+    # AU-9(4): a failed IAM read must be UNKNOWN, never an empty/compliant member set
+    ("AU-9(4)", {"members": None, "iam_error": "Forbidden", "privileged_set": []}, "UNKNOWN"),
+    # data_access (AU-2/CC7.2/C1.1)
+    ("data_access", {"eligible": True, "data_read": True, "data_write": True}, "PASS"),
+    ("data_access", {"eligible": True, "data_read": True, "data_write": False}, "FAIL"),
+    ("data_access", {"status_code": 403}, "UNKNOWN"),
+    # AU-9(4) access restricted to privileged subset
+    ("AU-9(4)", {"members": ["user:a"], "privileged_set": ["user:a", "user:b"]}, "PASS"),
+    ("AU-9(4)", {"members": ["user:a", "user:x"], "privileged_set": ["user:a"]}, "FAIL"),
+    ("AU-9(4)", {"status_code": 403}, "UNKNOWN"),
+    # AU-5(2) real-time logging-failure alert
+    ("AU-5(2)", {"alert_policy_present": True, "routes": True}, "PASS"),
+    ("AU-5(2)", {"alert_policy_present": True, "routes": False}, "FAIL"),
+    ("AU-5(2)", {"status_code": 403}, "UNKNOWN"),
+    # detection_rule (SI-4/CA-7/AU-6(5))
+    ("detection_rule", {"present": ["sinks.delete", "setIamPolicy"], "required": ["sinks.delete"]}, "PASS"),
+    ("detection_rule", {"present": ["sinks.delete"], "required": ["sinks.delete", "setIamPolicy"]}, "FAIL"),
+    ("detection_rule", {"status_code": 403}, "UNKNOWN"),
+    # prevention (CM-5/AC-6(9))
+    ("prevention", {"deny_policy_present": True, "breakglass_monitored": True}, "PASS"),
+    ("prevention", {"deny_policy_present": True, "breakglass_monitored": False}, "FAIL"),
+    ("prevention", {"status_code": 403}, "UNKNOWN"),
 ]
 
 
@@ -59,6 +95,22 @@ def test_verdict_example(key, raw, expected):
 
 def test_unknown_never_passes_on_any_control():
     """PRD edge-case 4: loss of read access must never look like compliance."""
-    for key in ("AU-2", "AU-11", "SC-28(1)", "AU-9(3)", "sink", "CP-9", "completeness"):
+    for key in (
+        "AU-2",
+        "AU-11",
+        "SC-28(1)",
+        "AU-9(3)",
+        "sink",
+        "CP-9",
+        "CP-9:freshness",
+        "CP-9(2)",
+        "completeness",
+        "enrollment",
+        "data_access",
+        "AU-9(4)",
+        "AU-5(2)",
+        "detection_rule",
+        "prevention",
+    ):
         assessment, _ = verdict_for(key, {"error": "PermissionDenied"})
         assert assessment == "UNKNOWN", f"{key} returned {assessment} on a read error"

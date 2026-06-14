@@ -109,6 +109,65 @@ def log_export(raw: dict) -> Verdict:
     return "PASS", "routes all children, no silent exclusion"
 
 
+def data_access(raw: dict) -> Verdict:
+    """AU-2/CC7.2/C1.1: Data Access logging on a type+environment eligible store."""
+    if _is_error(raw):
+        return _unknown(raw)
+    if not raw.get("eligible"):
+        return "PASS", "not eligible — out of scope"
+    if raw.get("data_read") and raw.get("data_write"):
+        return "PASS", "eligible store has DATA_READ/WRITE on"
+    return "FAIL", "eligible store has Data Access logging off — label cannot exempt"
+
+
+def au_9_4(raw: dict) -> Verdict:
+    """AU-9(4): access to logs restricted to a privileged subset."""
+    if _is_error(raw):
+        return _unknown(raw)
+    # A failed IAM read must NOT look like an empty (compliant) member set —
+    # loss of visibility is UNKNOWN, never PASS (PRD edge-case 4).
+    if raw.get("iam_error") or raw.get("members") is None:
+        return "UNKNOWN", f"IAM read failed ({raw.get('iam_error')}) — never PASS"
+    members = set(raw.get("members", []))
+    privileged = set(raw.get("privileged_set", []))
+    extras = members - privileged
+    if not extras:
+        return "PASS", "read access ⊆ privileged set"
+    return "FAIL", f"broad grant: {sorted(extras)}"
+
+
+def au_5_2(raw: dict) -> Verdict:
+    """AU-5(2): real-time logging-failure alert policy exists and routes."""
+    if _is_error(raw):
+        return _unknown(raw)
+    if raw.get("alert_policy_present") and raw.get("routes"):
+        return "PASS", "real-time failure-alert policy exists and routes"
+    return "FAIL", "logging-failure alert policy absent or unrouted"
+
+
+def detection_rule(raw: dict) -> Verdict:
+    """SI-4/CA-7/AU-6(5): high-risk-change detection rules present."""
+    if _is_error(raw):
+        return _unknown(raw)
+    present = set(raw.get("present", []))
+    required = raw.get("required", [])
+    missing = [r for r in required if r not in present]
+    if not missing:
+        return "PASS", "all high-risk-change detective rules present"
+    return "FAIL", f"missing detective rules: {missing}"
+
+
+def prevention(raw: dict) -> Verdict:
+    """CM-5/AC-6(9): preventive deny/org-policy present with monitored break-glass."""
+    if _is_error(raw):
+        return _unknown(raw)
+    if not raw.get("deny_policy_present"):
+        return "FAIL", "no preventive deny/org-policy"
+    if raw.get("breakglass_monitored"):
+        return "PASS", "deny policy attached with monitored break-glass"
+    return "FAIL", "deny policy present but break-glass unmonitored"
+
+
 # --- Collector 2: Backup & Restore Validation --------------------------------
 
 
@@ -188,6 +247,11 @@ VERDICTS: dict[str, Callable[[dict], Verdict]] = {
     "AU-9(3)": au_9_3,
     "AU-6": log_export,
     "sink": log_export,
+    "data_access": data_access,
+    "AU-9(4)": au_9_4,
+    "AU-5(2)": au_5_2,
+    "detection_rule": detection_rule,
+    "prevention": prevention,
     "CP-9": cp_9,
     "CP-9:freshness": cp_9_freshness,
     "CP-9(2)": cp_9_2_restore,

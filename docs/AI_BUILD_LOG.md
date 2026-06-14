@@ -9,6 +9,46 @@ via the `ai-build-log` skill. **No secrets or non-public data ever appears here.
 
 ---
 
+### 2026-06-13 — Pass 1: Collector 1 end-to-end (git worktrees, hybrid-parallel)
+- **Tool(s):** Claude Code orchestrating **3 parallel sub-agents in isolated git worktrees**
+  (verdict extensions / pipeline core / infra scripts) + a `verifier` sub-agent (SoD audit),
+  then serial integration; `gcloud`/`bq` for the live GCP run.
+- **Where:** Built Collector 1 (Audit Logging & Retention) end-to-end: 5 new pure verdicts,
+  WORM store + BQ index + reconcile + transition alerting, `run.py` orchestrator, CAI
+  discovery, and two org/target bootstrap scripts. First real evidence landed in the WORM
+  bucket + BigQuery; auditor sampling re-verifies the per-record hash on the fly.
+- **Prompt (representative):** *"In isolated worktrees, implement these 3 disjoint chunks…
+  errors → UNKNOWN never dropped, lazy GCP imports so CI needs no SDKs; then run it live."*
+- **Validated / corrected — the AI-risk highlights (this is the demo §8 ammo):**
+  1. **Independent `verifier` sub-agent caught a real defect:** a 403 on the bucket IAM read
+     silently produced an empty member set → AU-9(4) **PASS**. That is exactly
+     "loss-of-visibility-as-compliance." Fixed: the collector propagates `iam_error` and the
+     verdict returns **UNKNOWN**. The build-time SoD (separate writer vs checker agent) paid off.
+  2. **Hallucinated client path:** `google.cloud.logging_v2.ConfigServiceV2Client` doesn't
+     exist — the GAPIC clients live under `logging_v2.services.*`. Caught on the first live run.
+  3. **Missing runtime dep:** `alerting` imported `google-cloud-pubsub`, absent from
+     `pyproject.toml`; the run's alert step failed (but was caught and did not abort the run,
+     per the never-fail-the-run guard). Added the dep.
+  4. **Disabled API:** AU-2 returned UNKNOWN because `cloudresourcemanager.googleapis.com`
+     wasn't enabled — the design behaved correctly (UNKNOWN, never PASS). Enabled it →
+     AU-2 flipped to PASS. A great illustration that UNKNOWN ≠ FAIL ≠ silent-pass.
+  5. **GCP semantics:** an agent wrote `versioning + retention` on the same bucket; those are
+     **mutually exclusive** in GCS — dropped versioning on the log-sink destination.
+  6. **Wrong Monitoring mechanism:** metric-threshold alert conditions on brand-new log
+     metrics gave "invalid metric/resource combination"; switched to **`conditionMatchedLog`**
+     log-match policies (the correct primitive). Caught live, fixed, re-ran idempotently.
+- **End-to-end proof:** live run = 6 PASS / 2 FAIL / 0 UNKNOWN, two-source completeness
+  cai=list_api=13 (delta 0) → `complete`; sampling re-verifies the hash; a sink-exclusion
+  mutation flipped AU-6 PASS→FAIL and fired exactly **1 transition** (steady FAILs and the
+  AU-2 UNKNOWN→PASS recovery correctly did NOT alert).
+- **Risk mitigated:** parallel-agent file conflicts — avoided by giving each agent an
+  **isolated worktree** with disjoint file sets, so the three branches merged with zero conflicts.
+- **Keep / improve:** *Keep* — adversarial `verifier` pass before merge; live run as the real
+  integration test. *Improve* — pin GCP client import paths in a tiny smoke test so client-path
+  hallucinations fail in CI, not on the first live run.
+
+---
+
 ### 2026-06-13 — Build harness + deterministic skeleton + GCP bootstrap
 - **Tool(s):** Claude Code (plan-mode design → implementation), Cursor (rules).
 - **Where:** Scaffolded the `.claude/` harness (2 skills, 2 subagents, 3 hooks,

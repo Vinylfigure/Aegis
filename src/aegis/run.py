@@ -1,0 +1,163 @@
+"""Aegis run orchestrator — one pass of the pipeline (PRD §2).
+
+discovery → Collector 1 → (pure verdicts) → WORM write → reconcile → BQ index →
+alert transitions. This module is the Cloud Run Job entrypoint (`python -m aegis.run`).
+Deterministic verdicts; all GCP I/O lives here and in the collector/store, never in
+the verdict path. GCP clients are imported lazily.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import uuid
+from dataclasses import asdict
+from datetime import datetime, timezone
+
+from aegis.alerting import alert_transitions, compute_transitions
+from aegis.collectors import audit_logging
+from aegis.config import Config, load_config
+from aegis.discovery import discover
+from aegis.evidence.reconcile import build_run_digest, reconcile, run_state
+from aegis.evidence.store import index_record, write_record
+from aegis.schema import canonical_json
+
+
+def new_run_id() -> str:
+    """Timestamped, collision-resistant run id, e.g. 2026-06-13T03:00:00Z-7f3a."""
+    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return f"{ts}-{uuid.uuid4().hex[:4]}"
+
+
+def _transition_key(control_id: str, resource_id: str) -> str:
+    return f"{control_id}|{resource_id}"
+
+
+def _load_prev_state(config: Config, run_id: str) -> dict[str, str]:
+    """Best-effort prior per-(control,resource) assessment map from the BQ index.
+
+    Returns {} on any failure (e.g. first run / empty table) so a cold start
+    produces no transitions rather than a false storm.
+    """
+    try:
+        from google.cloud import bigquery
+
+        client = bigquery.Client(project=config.project)
+        sql = f"""
+            WITH latest AS (
+              SELECT run_id FROM `{config.project}.{config.dataset}.evidence`
+              WHERE run_id < @run_id
+              ORDER BY run_id DESC LIMIT 1
+            )
+            SELECT control_id, resource_id, assessment
+            FROM `{config.project}.{config.dataset}.evidence`
+            WHERE run_id = (SELECT run_id FROM latest)
+        """
+        job = client.query(
+            sql,
+            job_config=bigquery.QueryJobConfig(
+                query_parameters=[bigquery.ScalarQueryParameter("run_id", "STRING", run_id)]
+            ),
+        )
+        return {_transition_key(r["control_id"], r["resource_id"]): r["assessment"] for r in job}
+    except Exception:  # noqa: BLE001 — no prior state is a valid cold start
+        return {}
+
+
+def _write_run_object(bucket: str, run_id: str, name: str, payload: dict) -> str:
+    """Write-once a per-run JSON object (reconciliation / run-digest) to WORM."""
+    from google.cloud import storage
+
+    client = storage.Client()
+    path = f"_runs/{run_id}/{name}.json"
+    blob = client.bucket(bucket).blob(path)
+    blob.upload_from_string(
+        canonical_json(payload), content_type="application/json", if_generation_match=0
+    )
+    return f"gs://{bucket}/{path}"
+
+
+def run(config: Config | None = None) -> dict:
+    """Execute one collection run; return a summary dict."""
+    config = config or load_config()
+    run_id = new_run_id()
+    print(f"[aegis] run {run_id} — project={config.project} org={config.org_id}")
+
+    # 1. Discovery + completeness (two-source)
+    try:
+        resources, second_count = discover(config.org_id)
+        cai_count = len(resources)
+        boundary = sorted({r.asset_type for r in resources})
+    except Exception as exc:  # noqa: BLE001 — discovery failure → 0/UNKNOWN-ish, surfaced
+        print(f"[aegis] discovery error: {exc}")
+        resources, cai_count, second_count, boundary = [], 0, 0, []
+
+    # 2. Collector 1
+    records = audit_logging.collect(config, run_id)
+
+    # 3. Write WORM + index BQ
+    written, hashes = 0, []
+    curr_state: dict[str, str] = {}
+    for rec in records:
+        try:
+            uri = write_record(config.evidence_bucket, rec)
+            index_record(config.dataset, rec)
+            written += 1
+            hashes.append(rec.record_hash)
+            curr_state[_transition_key(rec.control_id, rec.resource.id)] = rec.assessment
+            print(f"  {rec.assessment:8} {rec.control_id:9} {rec.resource.id} -> {uri}")
+        except Exception as exc:  # noqa: BLE001 — a write failure must not drop the run
+            print(f"  WRITE-ERROR {rec.control_id} {rec.resource.id}: {exc}")
+
+    # 4. Reconcile + run state + run digest
+    unknown_count = sum(1 for r in records if r.assessment == "UNKNOWN")
+    unaccounted = abs(cai_count - second_count)
+    recon = reconcile(run_id, cai_count, second_count, boundary)
+    state = run_state(unaccounted, unknown_count)
+    prev_digest = ""  # chained from BQ in a later pass; Bucket Lock is the primary anti-tamper
+    digest = build_run_digest(run_id, hashes, prev_digest)
+
+    # 5. Persist run-level records to WORM
+    try:
+        _write_run_object(config.evidence_bucket, run_id, "reconciliation", asdict(recon))
+        _write_run_object(config.evidence_bucket, run_id, "run_digest", asdict(digest))
+    except Exception as exc:  # noqa: BLE001
+        print(f"[aegis] run-object write error: {exc}")
+
+    # 6. Alert on transitions (vs prior run)
+    prev_state = _load_prev_state(config, run_id)
+    transitions = compute_transitions(prev_state, curr_state)
+    try:
+        alert_transitions(
+            f"projects/{config.project}/topics/{config.topic}",
+            run_id,
+            transitions,
+            chat_webhook=os.environ.get("AEGIS_CHAT_WEBHOOK"),
+        )
+    except Exception as exc:  # noqa: BLE001 — alerting must not fail the run
+        print(f"[aegis] alert error: {exc}")
+
+    summary = {
+        "run_id": run_id,
+        "records": len(records),
+        "written": written,
+        "state": state,
+        "pass": sum(1 for r in records if r.assessment == "PASS"),
+        "fail": sum(1 for r in records if r.assessment == "FAIL"),
+        "unknown": unknown_count,
+        "cai_count": cai_count,
+        "list_api_count": second_count,
+        "delta": recon.delta,
+        "transitions": len(transitions),
+        "run_digest": digest.run_digest,
+    }
+    print(f"[aegis] {json.dumps(summary, sort_keys=True)}")
+    return summary
+
+
+def main() -> None:
+    run()
+
+
+if __name__ == "__main__":
+    main()
