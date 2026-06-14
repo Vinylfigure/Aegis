@@ -31,6 +31,13 @@ via the `ai-build-log` skill. **No secrets or non-public data ever appears here.
   items + the exercise-mandated "backups encrypted" disk parity. Verified by running the full
   suite green (163 passed) with `data_access_eligible=None` back-compat preserving the prior
   single-project behaviour.
+  - **Caught flag-track hallucination (live):** the fleet-label step emitted
+    `gcloud sql instances patch … --update-labels=…`, which **failed at runtime** —
+    `--update-labels` on `sql instances` is **beta-only**, not GA. Caught by *running* the
+    allowlisted script (not by trusting the generated flag); fixed to `gcloud beta sql instances
+    patch`, re-ran idempotently, and both A+B SQL instances are now labelled `regulated`
+    (C left unlabelled) — the 3-way grid is live. Classic "AI got the release track wrong";
+    the guard is execution + the `# validate:` flag-spelling convention, not recall.
 - **Risk mitigated:** *AI scope-creep / over-engineering* — an agent eager to "close every gap"
   inflates a take-home beyond what's asked. Guard: an explicit requirement-traceability table
   (candidate → exact exercise clause → in/out) before any code, plus the user's "identify scope
@@ -282,3 +289,33 @@ via the `ai-build-log` skill. **No secrets or non-public data ever appears here.
 - **Keep / improve:** *Keep* — branch→PR→CI-gate→merge with CI mirroring the local hooks.
   *Improve* — add a short retry/wait in bootstrap scripts around freshly-created SAs to absorb
   IAM propagation.
+
+### 2026-06-14 — Pass 7: AU-3 + OSCAL, then the read-only Streamlit auditor dashboard
+- **Tool(s):** Claude Code (plan-mode + Explore/Plan/`verifier` subagents) in the Cursor terminal.
+- **Where:** `verdict/engine.py` (`au_3`), `collectors/audit_logging.py` (AU-3 record),
+  `oscal/assessment_results.py` (one schema-valid Assessment-Results projection), `run.py`
+  (per-run OSCAL export), the new `dashboard/` package (3 views + PORT-aware `__main__`), and
+  deploy wiring (`Dockerfile`, `deploy.yml`, `bootstrap_gcp.sh`).
+- **Prompt (representative):** *"Confirm outstanding tasks before we build the Streamlit
+  dashboard that runs in GCP"* → audited state with parallel Explore agents, then *"add AU-3 +
+  one OSCAL record, then build all three dashboard views; CP-9(2) stays honest UNKNOWN."*
+- **Validated / corrected:**
+  - **Caught my own malformed deploy step** — the first `gcloud run deploy aegis-dashboard`
+    used a stray `--set-env-vars "^|^"` custom-delimiter pattern copied from the collector job;
+    none of the dashboard env values contain commas, so it was rewritten to the plain
+    comma-delimited form the trigger step uses.
+  - **AU-3 broke a count contract** — adding one AU-3 record per project failed the existing
+    `tests/collectors/test_scope.py` control-id-set assertions. The regression was caught by the
+    suite (not by me), then the expected sets were updated — exactly the guardrail working.
+  - **Hash re-performance proven, not assumed** — the dashboard's `fetch_and_verify` recomputes
+    the SHA-256 from the downloaded object rather than trusting the stored hash; a negative test
+    mutates `raw_observation` post-hash and asserts `hash_ok=False` + verdict suppressed.
+- **Risk mitigated:** *AI synthesising a confident-but-false compliance signal.* Guards held:
+  `au_3` returns UNKNOWN both on read error and on a missing `required_log_types` policy floor
+  (never a synthesized PASS), and the OSCAL projection maps only PASS→`satisfied` (UNKNOWN/
+  FINDING/FAIL→`not-satisfied`). The independent `verifier` subagent (build-time SoD) re-audited
+  purity / UNKNOWN-handling / frozen-schema and approved all six contracts.
+- **Keep / improve:** *Keep* — splitting the dashboard's pure shaping/data layer from the `st.*`
+  views so it unit-tests with an injected fake GCS client (no Streamlit, no GCP). *Improve* —
+  add an opt-in CI step that validates the emitted OSCAL doc against the pinned usnistgov OSCAL
+  JSON Schema (the `jsonschema` dev extra is in place; the unit test is structural for now).

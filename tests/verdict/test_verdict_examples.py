@@ -71,6 +71,18 @@ CASES = [
     ("data_access", {"eligible": True, "data_read": True, "data_write": True}, "PASS"),
     ("data_access", {"eligible": True, "data_read": True, "data_write": False}, "FAIL"),
     ("data_access", {"status_code": 403}, "UNKNOWN"),
+    # AU-3 / AU-3(1) audit-content coverage (what/when/where/who/outcome/source →
+    # required event-class log types enabled)
+    ("AU-3", {"enabled_log_types": ["ADMIN_READ", "DATA_READ", "DATA_WRITE"],
+              "required_log_types": ["ADMIN_READ", "DATA_READ", "DATA_WRITE"]}, "PASS"),
+    ("AU-3", {"enabled_log_types": ["ADMIN_READ"],
+              "required_log_types": ["ADMIN_READ", "DATA_READ", "DATA_WRITE"]}, "FAIL"),
+    # always-on Admin Activity covers ADMIN_READ even when not listed
+    ("AU-3", {"enabled_log_types": [], "admin_activity_always_on": True,
+              "required_log_types": ["ADMIN_READ"]}, "PASS"),
+    # missing policy floor → never PASS
+    ("AU-3", {"enabled_log_types": ["ADMIN_READ", "DATA_READ", "DATA_WRITE"]}, "UNKNOWN"),
+    ("AU-3", {"status_code": 403}, "UNKNOWN"),
     # AU-9(4) access restricted to privileged subset
     ("AU-9(4)", {"members": ["user:a"], "privileged_set": ["user:a", "user:b"]}, "PASS"),
     ("AU-9(4)", {"members": ["user:a", "user:x"], "privileged_set": ["user:a"]}, "FAIL"),
@@ -157,6 +169,7 @@ def test_unknown_never_passes_on_any_control():
         "completeness",
         "enrollment",
         "data_access",
+        "AU-3",
         "AU-9(4)",
         "AU-5(2)",
         "detection_rule",
