@@ -78,6 +78,24 @@ else
   echo "      backup location already ${BACKUP_LOCATION} — skipping patch."
 fi
 
+# Known DB password in Secret Manager so the seed + the restore harness's row-count
+# integrity check can authenticate as `postgres` on the EXISTING instance (the create-time
+# ROOTPW is unknown once the instance exists, which is why seeding/row-count fell back to
+# UNVERIFIED → CP-9(2) UNKNOWN). Idempotent: create the secret with a generated value if
+# absent, then reset the postgres user's password to the secret value each run. No plaintext
+# is printed or committed; the secret is the system of record (PRD §9).
+PW_SECRET="${AEGIS_SQL_PW_SECRET:-aegis-sql-postgres-pw}"
+gcloud services enable secretmanager.googleapis.com --project "$PROJECT" >/dev/null 2>&1 || true
+if ! gcloud secrets describe "$PW_SECRET" --project "$PROJECT" >/dev/null 2>&1; then
+  gcloud secrets create "$PW_SECRET" --project "$PROJECT" --replication-policy=automatic >/dev/null
+  printf '%s' "$(openssl rand -base64 24)" \
+    | gcloud secrets versions add "$PW_SECRET" --project "$PROJECT" --data-file=- >/dev/null
+fi
+SQL_PW="$(gcloud secrets versions access latest --secret="$PW_SECRET" --project "$PROJECT")"
+echo "      resetting postgres password to Secret Manager secret ${PW_SECRET} (idempotent)..."
+gcloud sql users set-password postgres --instance="$SQL_INSTANCE" --project "$PROJECT" \
+  --password="$SQL_PW" --quiet
+
 echo "[2/4] Application database + seeded integrity-invariant table..."
 # Create the database (idempotent: skip if it already exists).
 if ! gcloud sql databases describe "$SQL_DB" --instance="$SQL_INSTANCE" --project "$PROJECT" >/dev/null 2>&1; then
@@ -126,7 +144,7 @@ seed_via_proxy() {
     (exec 3<>"/dev/tcp/127.0.0.1/${SEED_PORT}") 2>/dev/null && { exec 3>&- 3<&-; break; }
     sleep 0.5
   done
-  PGPASSWORD="$ROOTPW" psql \
+  PGPASSWORD="$SQL_PW" psql \
     "host=127.0.0.1 port=${SEED_PORT} dbname=${SQL_DB} user=postgres sslmode=disable" \
     -v ON_ERROR_STOP=1 -c "$SEED_SQL" >/dev/null 2>&1
 }
