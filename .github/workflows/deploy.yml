@@ -7,6 +7,11 @@ name: Deploy
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - ".claude/**"
+      - ".cursor/**"
 
 permissions:
   id-token: write   # required to mint the OIDC token for WIF
