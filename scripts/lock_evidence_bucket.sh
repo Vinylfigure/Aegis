@@ -60,8 +60,10 @@ EOF
 sleep 5
 
 echo "[2/3] Locking retention policy (irreversible)..."
-# --lock-retention-period locks the CURRENT policy; -q skips the interactive confirm.
-gcloud storage buckets update "$BUCKET_URI" --lock-retention-period -q
+# --lock-retention-period locks the CURRENT policy. gcloud's lock confirmation reads stdin
+# and (unlike --quiet on most commands) is NOT suppressed by -q in a non-interactive shell —
+# an empty stdin defaults to ABORT. Feed an explicit 'Y' so the reviewed script completes.
+printf 'Y\n' | gcloud storage buckets update "$BUCKET_URI" --lock-retention-period
 
 echo "[3/3] Verifying lock..."
 NOW_LOCKED="$(gcloud storage buckets describe "$BUCKET_URI" \
