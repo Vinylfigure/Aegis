@@ -25,6 +25,8 @@ ALLOWLISTED_SCRIPTS = (
     "scripts/bootstrap_targets.sh",
     "scripts/bootstrap_backup_targets.sh",
     "scripts/restore_harness.sh",
+    "scripts/bootstrap_run_iam.sh",
+    "scripts/bootstrap_scheduler.sh",
 )
 
 # Mutating subcommands across gcloud/gsutil/bq.

@@ -20,6 +20,8 @@
       "Bash(bash scripts/bootstrap_targets.sh)",
       "Bash(bash scripts/bootstrap_backup_targets.sh)",
       "Bash(bash scripts/restore_harness.sh)",
+      "Bash(bash scripts/bootstrap_run_iam.sh)",
+      "Bash(bash scripts/bootstrap_scheduler.sh)",
       "Bash(.venv/bin/python -m pytest:*)",
       "Bash(.venv/bin/ruff:*)",
       "Bash(git status:*)",
