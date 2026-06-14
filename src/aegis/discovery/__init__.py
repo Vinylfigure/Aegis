@@ -12,7 +12,7 @@ populations agree. GCP clients are imported LAZILY (module imports without the S
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 # In-scope asset types (the coverage boundary). Collector 1 = bucket/sink/project;
 # Collector 2 (type-driven enrollment) = Cloud SQL instances + Compute disks.
@@ -24,6 +24,17 @@ C1_ASSET_TYPES = [
     "compute.googleapis.com/Disk",
 ]
 
+# Asset types that count as a "data store" for Data Access logging eligibility
+# (PRD §1 / Assumption 3): a project holding one of these labelled regulated is
+# in scope. Extendable to BigQuery datasets / Spanner instances as collectors grow.
+DATA_STORE_ASSET_TYPES = {
+    "sqladmin.googleapis.com/Instance",
+}
+
+# The label that opts a data store into Data Access logging scope.
+DATA_CLASSIFICATION_LABEL = "data-classification"
+REGULATED_LABEL_VALUE = "regulated"
+
 
 @dataclass(frozen=True)
 class DiscoveredResource:
@@ -31,6 +42,7 @@ class DiscoveredResource:
     region: str
     asset_type: str
     name: str
+    labels: dict[str, str] = field(default_factory=dict)
 
 
 def _err(exc: Exception) -> dict:
@@ -57,6 +69,40 @@ def project_ids(resources: list[DiscoveredResource]) -> list[str]:
     included whenever it owns any in-scope resource). Empty projects are dropped.
     """
     return sorted({r.project for r in resources if r.project})
+
+
+def project_regions(resources: list[DiscoveredResource]) -> set[tuple[str, str]]:
+    """Distinct (project, region) pairs of REGION-BEARING in-scope resources.
+
+    The completeness denominator is keyed by project × region (PRD §1, §15): a
+    region holding in-scope resources but producing no record is a run FAIL, not a
+    silent omission. Global singletons (Projects, LogSinks → region "global") are
+    excluded — they are not regional, so they never create a region obligation.
+    """
+    return {
+        (r.project, r.region)
+        for r in resources
+        if r.project and r.region and r.region != "global"
+    }
+
+
+def data_access_eligible_projects(resources: list[DiscoveredResource]) -> set[str]:
+    """Projects in scope for Data Access logging (Assumption 3, label-driven).
+
+    A project is eligible iff it holds ≥1 in-scope DATA STORE labelled
+    `data-classification=regulated`. Eligibility is per-PROJECT because GCP Data
+    Access logging is a project/service-level auditConfig, not a per-store switch.
+    The label can bring a store into scope but the absence of a label leaves an
+    unlabelled store out of scope — a known, documented blind spot (PRD §3); the
+    type+environment floor is the future hardening.
+    """
+    return {
+        r.project
+        for r in resources
+        if r.project
+        and r.asset_type in DATA_STORE_ASSET_TYPES
+        and r.labels.get(DATA_CLASSIFICATION_LABEL) == REGULATED_LABEL_VALUE
+    }
 
 
 def enumerate_org(
@@ -93,6 +139,7 @@ def enumerate_org(
                 region=r.location or "global",
                 asset_type=r.asset_type,
                 name=r.name,
+                labels=dict(r.labels) if getattr(r, "labels", None) else {},
             )
         )
     return out

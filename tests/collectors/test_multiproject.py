@@ -157,6 +157,56 @@ def test_audit_default_single_project_when_projects_none():
     assert sum(1 for r in recs if r.control_id == "AU-6") == 1
 
 
+class _CrmLogTypes:
+    """projects.getIamPolicy → per-project audit log types (Data Access demo)."""
+
+    def __init__(self, by_project):
+        self._by_project = by_project
+
+    def projects(self):
+        outer = self
+
+        class _P:
+            def getIamPolicy(self, resource, body):  # noqa: N802 — mirrors CRM method
+                types = outer._by_project.get(resource, ["ADMIN_READ"])
+                return _Resp({"auditConfigs": [
+                    {"service": "allServices",
+                     "auditLogConfigs": [{"logType": t} for t in types]}]})
+
+        return _P()
+
+
+def _data_access_assessment(recs, project):
+    return next(r.assessment for r in recs
+               if r.control_id == "AU-2" and r.resource.type == "data_access_config"
+               and r.resource.project == project)
+
+
+def test_data_access_three_way_label_eligibility():
+    """Compliant / Caught / Excluded — the label gates scope in both directions."""
+    clients = _audit_clients()
+    clients["crm"] = _CrmLogTypes({
+        "A": ["ADMIN_READ", "DATA_READ", "DATA_WRITE"],  # eligible + on  → PASS
+        "B": ["ADMIN_READ"],                              # eligible + off → FAIL (caught)
+        "C": ["ADMIN_READ", "DATA_READ", "DATA_WRITE"],  # not eligible   → PASS (excluded)
+    })
+    recs = audit_logging.collect(CFG, "r", clients=clients, projects=["A", "B", "C"],
+                                 data_access_eligible={"A", "B"})
+
+    assert _data_access_assessment(recs, "A") == "PASS"   # compliant in-scope
+    assert _data_access_assessment(recs, "B") == "FAIL"   # caught: eligible + logging off
+    assert _data_access_assessment(recs, "C") == "PASS"   # excluded: unlabelled, out of scope
+
+
+def test_data_access_eligible_none_is_host_only_backcompat():
+    """No eligibility supplied → only the host project is treated as eligible."""
+    clients = _audit_clients()
+    clients["crm"] = _CrmLogTypes({"host": ["ADMIN_READ"], "X": ["ADMIN_READ"]})
+    recs = audit_logging.collect(CFG, "r", clients=clients, projects=["host", "X"])
+    assert _data_access_assessment(recs, "host") == "FAIL"  # eligible (host) + off
+    assert _data_access_assessment(recs, "X") == "PASS"     # not eligible → out of scope
+
+
 def test_audit_one_project_read_denied_is_unknown_others_unaffected():
     # CRM raises only for project B → B's records UNKNOWN; A and C still evaluated.
     recs = audit_logging.collect(CFG, "r", clients=_audit_clients(boom_project="B"),

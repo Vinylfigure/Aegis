@@ -9,6 +9,40 @@ via the `ai-build-log` skill. **No secrets or non-public data ever appears here.
 
 ---
 
+### 2026-06-14 — Pass 6: assumptions-conformance (region completeness, label-driven data-access, Compute parity)
+- **Tool(s):** Claude Code (plan-mode + parallel read-only Explore sub-agents) + `pytest`/`ruff`.
+- **Where:** Closed the gaps where the merged fleet code lagged the now-confirmed Working
+  Assumptions. **(A)** Per-`(project × region)` completeness — `discovery.project_regions()`,
+  a pure `reconcile.population_findings()`, and `run_state(..., population_gaps=)` so a region
+  holding in-scope resources but producing no record is a **run FAIL**. **(B)** Label-driven
+  Data Access eligibility — `discovery.data_access_eligible_projects()` reads the
+  `data-classification=regulated` label (the collector had hardcoded `eligible:True`), giving a
+  3-way Compliant/Caught/Excluded grid. **(C)** Compute disk **CP-9(8)** encryption record
+  (`_collect_disks`) for SQL↔disk parity. Plus demo enablement: `cp9_disk`, `new_resource`,
+  `new_resource_disk` beats and the runbook matrix.
+- **Prompt (representative):** *"Continue planning; my assumptions were confirmed correct —
+  ensure they're considered. Compare each candidate against the technical-exercise instructions
+  to identify scope creep."*
+- **Validated / corrected:** The model's first instinct was to also build **SI-4 IAM-grant
+  detective rules**, **CP-9(2) genuine-PASS**, and a **type+environment eligibility floor**.
+  Measuring each against the exercise text (not the broader FedRAMP matrix) showed those are
+  **gold-plating** — the exercise names regions and "Data Access where required" but not IAM-grant
+  detection or a live restore. Cut them to documented stretch goals; kept only the two mandated
+  items + the exercise-mandated "backups encrypted" disk parity. Verified by running the full
+  suite green (163 passed) with `data_access_eligible=None` back-compat preserving the prior
+  single-project behaviour.
+- **Risk mitigated:** *AI scope-creep / over-engineering* — an agent eager to "close every gap"
+  inflates a take-home beyond what's asked. Guard: an explicit requirement-traceability table
+  (candidate → exact exercise clause → in/out) before any code, plus the user's "identify scope
+  creep" instruction as the decision rule. Also preserved the **frozen evidence schema** (region
+  rode in the existing free-form `unenrolled_findings`; no `EvidenceRecord` change) and **pure
+  verdicts** (the `data_access`/`CP-9(8)` verdicts were untouched — only their *inputs* changed).
+- **Keep / improve:** *Keep* — trace every proposed feature to a requirement clause before
+  building; extract glue logic (region completeness) into a **pure, unit-tested** helper rather
+  than burying it in the I/O-heavy `run()`. *Improve* — the data-access eligibility is per-project
+  (GCP Data Access logging is project-level); a future type+environment floor would remove the
+  unlabelled-store blind spot the label-only model honestly discloses.
+
 ### 2026-06-13 — Pass 3.5: Control Coverage Assurance (an honest, meaningful baseline)
 - **Tool(s):** Claude Code (read-only audit sub-agents + the matrix; git worktree) + `gcloud`.
 - **Where:** Closed the gap between the deployed run's results and reality — the non-PASS results
