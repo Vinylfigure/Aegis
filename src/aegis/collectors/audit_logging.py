@@ -126,13 +126,14 @@ def _read_bucket(storage_client, bucket_name: str) -> dict:
     """storage.buckets.get → retention/lock/versioning/CMEK + IAM (AU-11/SC-28/AU-9(4))."""
     try:
         b = storage_client.get_bucket(bucket_name)
-        members: set[str] = set()
+        members: set[str] | None = set()
+        iam_error: str | None = None
         try:
             policy = b.get_iam_policy(requested_policy_version=3)
             for binding in policy.bindings:
                 members.update(binding.get("members", []))
-        except Exception:  # noqa: BLE001 — IAM read may be denied; leave members empty
-            members = set()
+        except Exception as exc:  # noqa: BLE001 — IAM read denied → AU-9(4) UNKNOWN, never PASS
+            members, iam_error = None, type(exc).__name__
         return {
             "retention_seconds": b.retention_period or 0,
             "retention_locked": bool(b.retention_policy_locked),
@@ -140,7 +141,8 @@ def _read_bucket(storage_client, bucket_name: str) -> dict:
             "kms": "customer-managed" if b.default_kms_key_name else "google-managed",
             "fips_validated": True,  # GCS at-rest encryption is FIPS-validated by Google
             "required_cmek": False,  # org param: CMEK not required for the demo
-            "members": sorted(members),
+            "members": sorted(members) if members is not None else None,
+            "iam_error": iam_error,
             "privileged_set": sorted(_DEFAULT_PRIVILEGED),
         }
     except Exception as exc:  # noqa: BLE001

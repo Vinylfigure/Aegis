@@ -124,6 +124,10 @@ def au_9_4(raw: dict) -> Verdict:
     """AU-9(4): access to logs restricted to a privileged subset."""
     if _is_error(raw):
         return _unknown(raw)
+    # A failed IAM read must NOT look like an empty (compliant) member set —
+    # loss of visibility is UNKNOWN, never PASS (PRD edge-case 4).
+    if raw.get("iam_error") or raw.get("members") is None:
+        return "UNKNOWN", f"IAM read failed ({raw.get('iam_error')}) — never PASS"
     members = set(raw.get("members", []))
     privileged = set(raw.get("privileged_set", []))
     extras = members - privileged
