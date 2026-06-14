@@ -13,9 +13,12 @@
 #   * scheduler SA  -> run.invoker (Cloud Scheduler hourly floor invokes the job)
 #   * trigger SA    -> run.invoker + run.viewer (the event subscriber calls jobs.run
 #                      and lists executions to debounce)
-# run.invoker is scoped to the SPECIFIC job (least privilege) once the job exists.
+#   * auditor (opt) -> run.invoker on the aegis-dashboard SERVICE, for a human auditor
+#                      who wants to open the read-only dashboard (set AEGIS_AUDITOR_MEMBER)
+# run.invoker is scoped to the SPECIFIC job/service (least privilege) once it exists.
 #
 # Usage: bash scripts/bootstrap_run_iam.sh
+#   AEGIS_AUDITOR_MEMBER=group:auditors@example.com bash scripts/bootstrap_run_iam.sh  # optional
 set -euo pipefail
 
 PROJECT="${AEGIS_PROJECT:-aegis-8472}"
@@ -31,12 +34,16 @@ SCHEDULER_SA_NAME="aegis-scheduler"
 SCHEDULER_SA="${SCHEDULER_SA_NAME}@${PROJECT}.iam.gserviceaccount.com"
 TRIGGER_SA_NAME="aegis-trigger"
 TRIGGER_SA="${TRIGGER_SA_NAME}@${PROJECT}.iam.gserviceaccount.com"
+DASHBOARD_SERVICE="${AEGIS_DASHBOARD_SERVICE:-aegis-dashboard}"
+# Optional human principal (e.g. group:auditors@… / user:…@…) to grant read access to
+# the dashboard. Empty by default → no-op (no PII committed; supply it at run time).
+AUDITOR_MEMBER="${AEGIS_AUDITOR_MEMBER:-}"
 
-echo "[1/7] Ensure Scheduler + Run + Secret Manager APIs enabled..."
+echo "[1/8] Ensure Scheduler + Run + Secret Manager APIs enabled..."
 gcloud services enable cloudscheduler.googleapis.com run.googleapis.com \
   secretmanager.googleapis.com --project "$PROJECT"
 
-echo "[2/7] Collector SA -> BigQuery index + Pub/Sub publish + Chat-secret accessor..."
+echo "[2/8] Collector SA -> BigQuery index + Pub/Sub publish + Chat-secret accessor..."
 for ROLE in roles/bigquery.dataEditor roles/bigquery.jobUser; do
   gcloud projects add-iam-policy-binding "$PROJECT" \
     --member="serviceAccount:${COLLECTOR_SA}" --role="$ROLE" --condition=None >/dev/null
@@ -53,7 +60,7 @@ else
   echo "  secret ${CHAT_SECRET} not present — skip (create it to enable Chat alerts)."
 fi
 
-echo "[3/7] Collector SA -> bucket-auditor (read bucket config/IAM + sample evidence)..."
+echo "[3/8] Collector SA -> bucket-auditor (read bucket config/IAM + sample evidence)..."
 # Least-privilege custom role so the DEPLOYED job reads real AU-11/SC-28(1)/AU-9(4)
 # verdicts (bucket retention/lock/IAM) and re-performs AU-9(3) (sample one evidence
 # object + recompute its hash). READ-ONLY — no create/delete/overwrite, so WORM SoD
@@ -74,14 +81,14 @@ for B in "$CENTRAL_BUCKET" "$EVIDENCE_BUCKET"; do
     --role="projects/${PROJECT}/roles/${BUCKET_ROLE_ID}" >/dev/null
 done
 
-echo "[4/7] Collector SA -> orgpolicy viewer (CM-5 preventive-guardrail evidence)..."
+echo "[4/8] Collector SA -> orgpolicy viewer (CM-5 preventive-guardrail evidence)..."
 # Lets the deployed job read Org Policies so CM-5 is a real verdict (truthful FAIL when
 # none configured) rather than UNKNOWN. IAM-Deny read is best-effort in the collector.
 gcloud projects add-iam-policy-binding "$PROJECT" \
   --member="serviceAccount:${COLLECTOR_SA}" --role="roles/orgpolicy.policyViewer" \
   --condition=None >/dev/null
 
-echo "[5/7] Ensure scheduler + trigger service accounts exist..."
+echo "[5/8] Ensure scheduler + trigger service accounts exist..."
 gcloud iam service-accounts describe "$SCHEDULER_SA" --project "$PROJECT" >/dev/null 2>&1 || \
   gcloud iam service-accounts create "$SCHEDULER_SA_NAME" --project "$PROJECT" \
     --display-name "Aegis Cloud Scheduler invoker"
@@ -89,7 +96,7 @@ gcloud iam service-accounts describe "$TRIGGER_SA" --project "$PROJECT" >/dev/nu
   gcloud iam service-accounts create "$TRIGGER_SA_NAME" --project "$PROJECT" \
     --display-name "Aegis event-trigger (CAI feed -> jobs.run)"
 
-echo "[6/7] run.invoker scoped to job ${JOB} for scheduler + trigger SAs..."
+echo "[6/8] run.invoker scoped to job ${JOB} for scheduler + trigger SAs..."
 if gcloud run jobs describe "$JOB" --region "$REGION" --project "$PROJECT" >/dev/null 2>&1; then
   for SA in "$SCHEDULER_SA" "$TRIGGER_SA"; do
     gcloud run jobs add-iam-policy-binding "$JOB" --region "$REGION" --project "$PROJECT" \
@@ -110,7 +117,24 @@ else
   echo "  deploy to scope to the job). deploy.yml re-runs this script post-deploy."
 fi
 
-echo "[7/7] done."
+echo "[7/8] (optional) auditor -> run.invoker on the ${DASHBOARD_SERVICE} service..."
+# A HUMAN auditor who wants to open the read-only dashboard. Opt-in: empty member → no-op
+# (no PII committed). Service-scoped only (least privilege — never a project-wide invoker for
+# a human); if the service isn't deployed yet, re-run after the first deploy.
+if [ -z "$AUDITOR_MEMBER" ]; then
+  echo "  AEGIS_AUDITOR_MEMBER unset — skip (set it to grant, e.g. group:auditors@example.com)."
+elif gcloud run services describe "$DASHBOARD_SERVICE" --region "$REGION" --project "$PROJECT" \
+     >/dev/null 2>&1; then
+  gcloud run services add-iam-policy-binding "$DASHBOARD_SERVICE" \
+    --region "$REGION" --project "$PROJECT" \
+    --member="$AUDITOR_MEMBER" --role="roles/run.invoker" >/dev/null
+  echo "  granted run.invoker on ${DASHBOARD_SERVICE} to ${AUDITOR_MEMBER}."
+else
+  echo "  ${DASHBOARD_SERVICE} service not deployed yet — re-run after deploy to grant"
+  echo "  ${AUDITOR_MEMBER} (the presenter's admin already has invoker via Owner/Editor)."
+fi
+
+echo "[8/8] done."
 cat <<EOF
 
 == Runtime IAM ready ==
@@ -123,4 +147,5 @@ cat <<EOF
                  (already had read viewers + write-once to the evidence bucket)
   Scheduler SA : ${SCHEDULER_SA} -> run.invoker (job-scoped)
   Trigger SA   : ${TRIGGER_SA} -> run.invoker + run.viewer (job-scoped)
+  Auditor      : ${AUDITOR_MEMBER:-<unset>} -> run.invoker on ${DASHBOARD_SERVICE} (opt-in, service-scoped)
 EOF

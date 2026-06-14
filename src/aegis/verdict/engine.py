@@ -120,6 +120,32 @@ def data_access(raw: dict) -> Verdict:
     return "FAIL", "eligible store has Data Access logging off — label cannot exempt"
 
 
+def au_3(raw: dict) -> Verdict:
+    """AU-3 / AU-3(1): audit records capture required content (what/when/where/
+    who/outcome/source).
+
+    Deterministic proxy: an ENABLED Cloud Audit Log entry structurally always
+    carries all six content elements (methodName, timestamp, resource,
+    authenticationInfo.principalEmail, status, serviceName), so content coverage
+    reduces to required log-TYPE coverage — which the collector already reads. No
+    payload inspection (read-cheap, pure, recomputable). Admin Activity is
+    always-on in GCP, so ADMIN_READ is covered when `admin_activity_always_on`.
+    A missing policy floor (`required_log_types`) must not synthesize a PASS.
+    """
+    if _is_error(raw):
+        return _unknown(raw)
+    required = raw.get("required_log_types")
+    if not required:  # missing policy floor must not produce a false PASS
+        return "UNKNOWN", "required_log_types policy parameter absent — never PASS"
+    enabled = set(raw.get("enabled_log_types", []))
+    if raw.get("admin_activity_always_on"):
+        enabled.add("ADMIN_READ")  # Admin Activity cannot be disabled in GCP
+    missing = [t for t in required if t not in enabled]
+    if not missing:
+        return "PASS", "all required event-class log types enabled — content captured"
+    return "FAIL", f"audit-content gap: log types not enabled {missing}"
+
+
 def _is_system_principal(member: str) -> bool:
     """True for non-human, platform-managed principals that legitimately hold
     access to the log/evidence buckets: GCP project basic roles and Google-managed
@@ -335,6 +361,7 @@ VERDICTS: dict[str, Callable[[dict], Verdict]] = {
     "AU-6": log_export,
     "sink": log_export,
     "data_access": data_access,
+    "AU-3": au_3,
     "AU-9(4)": au_9_4,
     "AU-5(2)": au_5_2,
     "detection_rule": detection_rule,

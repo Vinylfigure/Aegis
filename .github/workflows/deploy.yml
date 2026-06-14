@@ -79,6 +79,20 @@ jobs:
             --no-allow-unauthenticated \
             --set-env-vars "AEGIS_PROJECT=${PROJECT},AEGIS_REGION=${REGION},AEGIS_COLLECTOR_JOB=aegis-collector"
 
+      - name: Deploy auditor dashboard — Cloud Run Service (read-only, authenticated)
+        run: |
+          # Read-only Streamlit auditor surface. Runs as the least-privilege
+          # aegis-dashboard SA (BQ navigation read + GCS evidence read only; created
+          # with its IAM grants by scripts/bootstrap_gcp.sh, NOT here). Authenticated
+          # invoker only — auditors are granted roles/run.invoker out of band.
+          gcloud run deploy aegis-dashboard \
+            --image "${IMAGE}:${GITHUB_SHA}" \
+            --region "${REGION}" --project "${PROJECT}" \
+            --service-account "aegis-dashboard@${PROJECT}.iam.gserviceaccount.com" \
+            --command python --args=-m,aegis.dashboard \
+            --no-allow-unauthenticated \
+            --set-env-vars "AEGIS_PROJECT=${PROJECT},AEGIS_REGION=${REGION},AEGIS_EVIDENCE_BUCKET=aegis-evidence-${PROJECT},AEGIS_DATASET=aegis_evidence"
+
       - name: Scope run.invoker to the job (scheduler + trigger SAs; least privilege)
         # Only the narrow job-scoped invoker/viewer bindings here — these are within the
         # deployer's run.admin. The full scripts/bootstrap_run_iam.sh (API enable, custom

@@ -1,0 +1,136 @@
+"""Dashboard data-layer — pure shapers + the load-bearing hash re-verification.
+
+No Streamlit, no GCP SDKs: the GCS client is injected as a fake. The negative case
+(a body whose raw_observation was mutated post-hash) proves `fetch_and_verify`
+ACTUALLY re-performs the SHA-256 rather than trusting the stored value.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+
+from aegis.config import Config
+from aegis.dashboard import data
+from aegis.evidence.store import object_path
+from aegis.schema import EvidenceRecord, Resource
+
+CFG = Config(project="aegis-8472", org_id="o", region="europe-west1",
+             evidence_bucket="aegis-evidence-aegis-8472", dataset="aegis_evidence", topic="t")
+
+
+def _record() -> EvidenceRecord:
+    return EvidenceRecord(
+        run_id="2026-06-14T03:00:00Z-7f3a",
+        control_id="AU-3",
+        framework_refs=["FedRAMP-High:AU-3"],
+        resource=Resource("aegis-8472", "global", "audit_content_config", "aegis-8472"),
+        collected_at="2026-06-14T03:00:11Z",
+        collector_version="0.1.0",
+        policy_version="2026.06.1",
+        source_endpoint="cloudresourcemanager.projects.getIamPolicy",
+        raw_observation={"enabled_log_types": ["ADMIN_READ", "DATA_READ", "DATA_WRITE"]},
+        assessment="PASS",
+        reason="all required event-class log types enabled",
+    ).stamped()
+
+
+# --- pure shaping ------------------------------------------------------------
+
+
+def test_object_key_matches_store_object_path():
+    rec = _record()
+    row = {"run_id": rec.run_id, "control_id": rec.control_id, "project": rec.resource.project,
+           "region": rec.resource.region, "resource_id": rec.resource.id,
+           "record_hash": rec.record_hash, "assessment": rec.assessment}
+    assert data.object_key(row) == object_path(rec)
+
+
+def test_build_grid_flags_stale_and_transition_and_sorts():
+    now = datetime(2026, 6, 14, 12, 0, 0, tzinfo=timezone.utc)
+    rows = [
+        {"control_id": "CP-9(2)", "project": "p", "region": "r", "resource_id": "db1",
+         "assessment": "UNKNOWN", "collected_at": "2026-06-14T11:59:00Z", "record_hash": "h"},
+        {"control_id": "AU-3", "project": "p", "region": "r", "resource_id": "a",
+         "assessment": "PASS", "collected_at": "2026-06-14T00:00:00Z", "record_hash": "h"},
+    ]
+    prev = {"CP-9(2)|db1": "PASS"}  # was PASS, now UNKNOWN → transitioned
+    grid = data.build_grid(rows, now=now, prev_state=prev)
+    assert [t["control_id"] for t in grid] == ["AU-3", "CP-9(2)"]  # sorted
+    au3, cp9 = grid
+    assert au3["stale"] is True  # 12h old > 2h window
+    assert cp9["transitioned"] is True and cp9["assessment"] == "UNKNOWN"
+    assert au3["transitioned"] is False  # PASS never alerts
+
+
+def test_open_exceptions_counts_non_pass():
+    rows = [{"assessment": a} for a in ("PASS", "FAIL", "UNKNOWN", "FINDING", "PASS")]
+    assert data.open_exceptions(rows) == 3
+
+
+def test_partition_osi_splits_entity_vs_inherited():
+    rows = [
+        {"control_id": "AU-3", "resource_id": "a"},
+        {"control_id": "SC-28(1)", "resource_id": "b"},  # inherited-from-GCP
+    ]
+    split = data.partition_osi(rows)
+    assert split["AU-3"]["entity"] and not split["AU-3"]["inherited"]
+    assert split["SC-28(1)"]["inherited"] and not split["SC-28(1)"]["entity"]
+
+
+# --- fetch_and_verify with an injected fake storage client -------------------
+
+
+class _FakeBlob:
+    def __init__(self, text, generation=1):
+        self._text = text
+        self.generation = generation
+
+    def download_as_text(self):
+        return self._text
+
+
+class _FakeBucket:
+    def __init__(self, text):
+        self._text = text
+
+    def blob(self, key):
+        return _FakeBlob(self._text)
+
+
+class _FakeStorage:
+    def __init__(self, text):
+        self._text = text
+
+    def bucket(self, name):
+        return _FakeBucket(self._text)
+
+
+def test_fetch_and_verify_passes_on_intact_object():
+    rec = _record()
+    fake = _FakeStorage(rec.to_json())
+    res = data.fetch_and_verify(CFG, "k", client=fake)
+    assert res["hash_ok"] is True
+    assert res["stored_hash"] == res["recomputed_hash"] == rec.record_hash
+    assert res["record"].assessment == "PASS"
+    assert res["error"] is None
+
+
+def test_fetch_and_verify_detects_tamper():
+    """A body mutated AFTER hashing must fail re-verification (verdict suppressed)."""
+    rec = _record()
+    parsed = json.loads(rec.to_json())
+    parsed["raw_observation"] = {"enabled_log_types": []}  # tamper, hash NOT recomputed
+    fake = _FakeStorage(json.dumps(parsed))
+    res = data.fetch_and_verify(CFG, "k", client=fake)
+    assert res["hash_ok"] is False
+    assert res["stored_hash"] != res["recomputed_hash"]
+
+
+def test_fetch_and_verify_read_error_is_loss_of_visibility():
+    class _Boom:
+        def bucket(self, name):
+            raise RuntimeError("denied")
+
+    res = data.fetch_and_verify(CFG, "k", client=_Boom())
+    assert res["hash_ok"] is False and res["record"] is None and res["error"]
