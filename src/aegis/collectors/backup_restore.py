@@ -24,6 +24,16 @@ COLLECTOR_VERSION = "0.1.0"
 REQUIRED_RETAINED_BACKUPS = 3  # CP-9 "≥3 copies" floor (exercise canonical)
 RPO_HOURS = 24  # CP-9 daily policy RPO
 
+# CAI asset types this collector produces evidence for (event-driven scoping).
+_SQL = "sqladmin.googleapis.com/Instance"
+_DISK = "compute.googleapis.com/Disk"
+BACKUP_ASSET_TYPES = {_SQL, _DISK}
+
+
+def _short_name(asset_name: str | None) -> str:
+    """Short resource id from a CAI asset name (…/instances/NAME → NAME)."""
+    return asset_name.rsplit("/", 1)[-1] if asset_name else ""
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -89,7 +99,7 @@ def _latest_backup_age_h(sql, project: str, instance: str):
     return (datetime.now(timezone.utc) - end).total_seconds() / 3600.0
 
 
-def _collect_sql(config, run_id, sql) -> list[EvidenceRecord]:
+def _collect_sql(config, run_id, sql, name_filter: str = "") -> list[EvidenceRecord]:
     project = config.project
     records: list[EvidenceRecord] = []
     try:
@@ -101,6 +111,8 @@ def _collect_sql(config, run_id, sql) -> list[EvidenceRecord]:
                   "sqladmin.instances.list", _err(exc), "enrollment")
         ]
 
+    if name_filter:  # scoped run: only the changed instance
+        instances = [i for i in instances if i.get("name") == name_filter]
     for inst in instances:
         try:
             records += _one_sql_instance(config, run_id, sql, inst)
@@ -225,7 +237,7 @@ def _snapshot_age_index(compute, project: str):
     return {n: (now - w).total_seconds() / 3600.0 for n, w in newest.items()}, None
 
 
-def _collect_disks(config, run_id, compute) -> list[EvidenceRecord]:
+def _collect_disks(config, run_id, compute, name_filter: str = "") -> list[EvidenceRecord]:
     project = config.project
     records: list[EvidenceRecord] = []
     try:
@@ -242,6 +254,8 @@ def _collect_disks(config, run_id, compute) -> list[EvidenceRecord]:
 
     for scope, payload in agg.items():
         for disk in payload.get("disks", []):
+            if name_filter and disk.get("name") != name_filter:
+                continue  # scoped run: only the changed disk
             try:
                 name = disk.get("name", "?")
                 zone = (disk.get("zone", "") or scope).rsplit("/", 1)[-1]
@@ -328,8 +342,22 @@ def _restore_record(config, run_id, restore_record: dict | None) -> list[Evidenc
 
 
 def collect(config: Config, run_id: str, *, clients: dict | None = None,
-            restore_record: dict | None = None) -> list[EvidenceRecord]:
-    """Collect Collector-2 backup/restore evidence (read-only)."""
+            restore_record: dict | None = None,
+            scope: dict | None = None) -> list[EvidenceRecord]:
+    """Collect Collector-2 backup/restore evidence (read-only).
+
+    When `scope` is set (event-driven run), only the matching asset type is
+    collected — and nothing for non-backup asset types (e.g. a bucket/sink change,
+    which Collector 1 owns) — so a scoped run is narrow and fast. `scope.asset_name`
+    narrows further to the single changed Cloud SQL instance / Compute disk.
+    """
+    scope_type = scope.get("asset_type") if scope else None
+    if scope_type is not None and scope_type not in BACKUP_ASSET_TYPES:
+        return []  # not a backup asset — Collector 1 owns it
+    name_filter = _short_name(scope.get("asset_name")) if scope else ""
+    want_sql = scope_type in (None, _SQL)
+    want_disk = scope_type in (None, _DISK)
+
     records: list[EvidenceRecord] = []
     try:
         cl = clients or _clients()
@@ -338,9 +366,14 @@ def collect(config: Config, run_id: str, *, clients: dict | None = None,
         records.append(_make(config, run_id, "CP-9", ["FedRAMP-High:CP-9"],
                              Resource(p, "global", "sqladmin.Instance", "*"),
                              "sqladmin/compute client init", _err(exc), "enrollment"))
-        records += _restore_record(config, run_id, restore_record)
+        if want_sql:
+            records += _restore_record(config, run_id, restore_record)
         return records
-    records += _collect_sql(config, run_id, cl["sql"])
-    records += _collect_disks(config, run_id, cl["compute"])
-    records += _restore_record(config, run_id, restore_record)
+    if want_sql:
+        records += _collect_sql(config, run_id, cl["sql"], name_filter)
+    if want_disk:
+        records += _collect_disks(config, run_id, cl["compute"], name_filter)
+    if want_sql:
+        # CP-9(2) sampled-restore evidence is a Cloud SQL restore test.
+        records += _restore_record(config, run_id, restore_record)
     return records

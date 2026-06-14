@@ -51,7 +51,8 @@ cat <<EOF
 == Continuous-collection triggers ==
   Scheduler job : ${SCHED_JOB} ('${CRON}') -> runs Cloud Run Job ${JOB} as ${SCHEDULER_SA}
   Asset feed    : ${FEED} (org ${ORG_ID}) -> topic ${FEED_TOPIC}
-  NOTE: the event TRIGGER (feed message -> jobs.run) needs a small subscriber
-        (Cloud Function gen2 / Cloud Run service) — fast-follow. The Scheduler floor
-        is the load-bearing continuous-collection mechanism.
+  NOTE: the event TRIGGER (feed message -> scoped jobs.run) is the aegis-trigger
+        Cloud Run service — wire it with scripts/bootstrap_trigger.sh after deploy.
+        The Scheduler hourly floor remains the completeness baseline; event runs add
+        freshness (and are debounced + scoped to stay safe at 20X).
 EOF

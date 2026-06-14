@@ -3,9 +3,12 @@
 #
 # Flow:  latest successful backup of $SRC_INSTANCE
 #          → restore into a THROWAWAY temp instance
-#          → assert an integrity invariant (seeded-table row count, with fallback)
+#          → assert the integrity invariant: seeded-table ROW COUNT restored == source,
+#            over the Cloud SQL Auth Proxy (reliable IAM-auth connectivity, no IP allowlist).
+#            If the row count cannot be verified, the record is UNVERIFIED → the
+#            cp_9_2_restore verdict returns UNKNOWN (never a synthesized db-present PASS).
 #          → emit a JSON restore record (stdout + file) for the evidence collector
-#          → ALWAYS tear the temp instance down (trap EXIT).
+#          → ALWAYS tear the temp instance + proxy down (trap EXIT).
 #
 # This is PRE-RUN, never depended on completing on-camera (PRD §11 edge-case 8:
 # Cloud SQL restore takes minutes). It generates the load-bearing restore record;
@@ -55,12 +58,14 @@ TMP="aegis-restore-$(date +%s)"
 BACKUP_ID=""
 RESTORE_STATUS="fail"          # "success" | "fail"
 RESTORE_SUCCESS_BOOL="false"   # JSON bool
-ROW_COUNT_MATCH="false"        # JSON bool
-INVARIANT="runnable_db_present" # "row_count" | "runnable_db_present"
+ROW_COUNT_VERIFIED="false"     # did the row-count invariant actually run?
+ROW_COUNT_MATCH="false"        # JSON bool — meaningful ONLY when verified
+INVARIANT="unverified"         # "row_count" | "unverified"
 ELAPSED=0
 ELAPSED_WITHIN_SLA="false"
 SRC_COUNT=""
 TMP_COUNT=""
+PROXY_PIDS=()                  # Cloud SQL Auth Proxy processes to reap on teardown
 
 # ISO-8601 UTC timestamp helper.
 iso_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -75,12 +80,25 @@ emit_record() {
   local backup_json="null"
   [[ -n "$BACKUP_ID" ]] && backup_json="\"${BACKUP_ID}\""
 
+  # When the row-count invariant did not run, emit row_count_match=null and
+  # row_count_unverified=true so cp_9_2_restore returns UNKNOWN (not a FALSE
+  # "mismatch" FAIL and not a db-present PASS).
+  local match_json unverified_json
+  if [[ "$ROW_COUNT_VERIFIED" == "true" ]]; then
+    match_json="$ROW_COUNT_MATCH"
+    unverified_json="false"
+  else
+    match_json="null"
+    unverified_json="true"
+  fi
+
   local json
   json=$(cat <<EOF
 {
   "restore": "${RESTORE_STATUS}",
   "restore_success": ${RESTORE_SUCCESS_BOOL},
-  "row_count_match": ${ROW_COUNT_MATCH},
+  "row_count_match": ${match_json},
+  "row_count_unverified": ${unverified_json},
   "elapsed_seconds": ${ELAPSED},
   "elapsed_within_sla": ${ELAPSED_WITHIN_SLA},
   "sla_seconds": ${SLA_SECONDS},
@@ -114,6 +132,11 @@ EOF
 teardown() {
   local rc=$?
   set +e  # never let teardown itself abort under -e
+
+  # Reap any Cloud SQL Auth Proxy processes first (they hold a local listener).
+  for pid in "${PROXY_PIDS[@]:-}"; do
+    [[ -n "$pid" ]] && kill "$pid" >/dev/null 2>&1
+  done
 
   # Tear down the temp instance. A still-running operation (e.g. RESTORE_VOLUME) LOCKS the
   # delete, so retry rather than masking the failure — otherwise a billed instance leaks.
@@ -216,73 +239,92 @@ fi
 echo "       restore completed in ${ELAPSED}s (SLA ${SLA_SECONDS}s)." >&2
 
 # ============================================================================
-# 4. Integrity invariant.
-#    PRIMARY  : row count of the seeded table in restored == source.
-#    FALLBACK : restored instance is RUNNABLE and $SQL_DB database is present.
-#    Record WHICH invariant actually decided the verdict.
+# 4. Integrity invariant: ROW COUNT of the seeded table, restored == source.
+#    Connectivity is via the Cloud SQL Auth Proxy (IAM-auth, encrypted, NO
+#    temporary IP allowlist) — reliable where the old `gcloud sql connect` path
+#    was flaky and forced a weak db-present fallback. If the row count cannot be
+#    verified (no proxy / no psql / query failure), the record is left UNVERIFIED
+#    → cp_9_2_restore returns UNKNOWN, never a synthesized PASS (PRD edge-case 4).
 # ============================================================================
-echo "[4/4] Checking integrity invariant..." >&2
+echo "[4/4] Checking row-count integrity invariant via Cloud SQL Auth Proxy..." >&2
 
-# Helper: run a single-value SQL query via `gcloud sql connect` + psql, non-interactively.
-# Returns the trimmed scalar on stdout, or non-zero if it could not run.
-# validate: `gcloud sql connect` shells out to a local psql and temporarily allowlists
-# validate: the client IP; it can be flaky (needs psql installed + egress). Hence the
-# validate: fallback below. PGPASSWORD is read from env if the demo sets a postgres pw.
-sql_scalar() {
-  local instance="$1" db="$2" query="$3"
-  command -v psql >/dev/null 2>&1 || return 3   # no psql → force fallback
-  # -t tuples-only, -A unaligned → bare scalar; pipe the query to psql via connect.
-  printf '%s\n' "$query" | gcloud sql connect "$instance" \
-      --project="$PROJECT" \
-      --user=postgres \
-      --database="$db" \
-      --quiet 2>/dev/null \
-    | tr -d '[:space:]'
+# Pinned Auth Proxy v2 (validate: v2 CLI differs from v1; bump deliberately).
+PROXY_VERSION="${AEGIS_SQL_PROXY_VERSION:-2.11.0}"
+PROXY_BIN="${AEGIS_SQL_PROXY_BIN:-/tmp/cloud-sql-proxy-${PROXY_VERSION}}"
+SQL_USER="${AEGIS_SQL_USER:-postgres}"   # postgres + PGPASSWORD, or an IAM user with --auto-iam-authn
+
+conn_name() {  # PROJECT:REGION:INSTANCE connection name for an instance
+  gcloud sql instances describe "$1" --project="$PROJECT" \
+    --format='value(connectionName)' 2>/dev/null
 }
 
-ROW_CHECK_RAN="false"
-SRC_COUNT="$(sql_scalar "$SRC_INSTANCE" "$SQL_DB" "SELECT count(*) FROM ${SEED_TABLE};" || true)"
-TMP_COUNT="$(sql_scalar "$TMP"          "$SQL_DB" "SELECT count(*) FROM ${SEED_TABLE};" || true)"
+ensure_proxy_bin() {
+  [[ -x "$PROXY_BIN" ]] && return 0
+  command -v curl >/dev/null 2>&1 || return 3
+  local os arch
+  os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+  arch="$(uname -m)"
+  [[ "$arch" == "x86_64" ]] && arch="amd64"
+  [[ "$arch" == "aarch64" ]] && arch="arm64"
+  # validate: release asset is cloud-sql-proxy.<os>.<arch> under the v2 bucket path.
+  curl -fsSL -o "$PROXY_BIN" \
+    "https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v${PROXY_VERSION}/cloud-sql-proxy.${os}.${arch}" \
+    && chmod +x "$PROXY_BIN"
+}
+
+# Start a proxy for one instance on a local port; record its PID for teardown.
+# Returns non-zero (→ row-count stays unverified → UNKNOWN) if it can't come up.
+start_proxy() {
+  local inst="$1" port="$2" conn
+  conn="$(conn_name "$inst")"
+  [[ -n "$conn" ]] || return 3
+  ensure_proxy_bin || return 3
+  local extra=()
+  [[ -z "${PGPASSWORD:-}" ]] && extra+=(--auto-iam-authn)  # IAM auth when no password supplied
+  "$PROXY_BIN" "${extra[@]}" --address 127.0.0.1 --port "$port" "$conn" \
+    >>/tmp/aegis_sql_proxy.log 2>&1 &
+  PROXY_PIDS+=("$!")
+  # Wait (up to ~15s) for the local listener to accept.
+  for _ in $(seq 1 30); do
+    (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null && { exec 3>&- 3<&-; return 0; }
+    sleep 0.5
+  done
+  return 3
+}
+
+sql_scalar_port() {
+  local port="$1" db="$2" query="$3"
+  command -v psql >/dev/null 2>&1 || return 3
+  psql "host=127.0.0.1 port=${port} dbname=${db} user=${SQL_USER} sslmode=disable" \
+    -tA -c "$query" 2>/dev/null | tr -d '[:space:]'
+}
+
+SRC_PORT=5433
+TMP_PORT=5434
+if start_proxy "$SRC_INSTANCE" "$SRC_PORT" && start_proxy "$TMP" "$TMP_PORT"; then
+  SRC_COUNT="$(sql_scalar_port "$SRC_PORT" "$SQL_DB" "SELECT count(*) FROM ${SEED_TABLE};" || true)"
+  TMP_COUNT="$(sql_scalar_port "$TMP_PORT" "$SQL_DB" "SELECT count(*) FROM ${SEED_TABLE};" || true)"
+else
+  echo "       Auth Proxy/psql unavailable — row count UNVERIFIED → UNKNOWN." >&2
+fi
 
 if [[ "$SRC_COUNT" =~ ^[0-9]+$ && "$TMP_COUNT" =~ ^[0-9]+$ ]]; then
-  ROW_CHECK_RAN="true"
+  ROW_COUNT_VERIFIED="true"
   INVARIANT="row_count"
   if [[ "$SRC_COUNT" == "$TMP_COUNT" ]]; then
     ROW_COUNT_MATCH="true"
     echo "       row_count invariant PASS: src=${SRC_COUNT} tmp=${TMP_COUNT}." >&2
   else
     ROW_COUNT_MATCH="false"
-    RESTORE_STATUS="fail"          # integrity failed → overall fail per matrix verdict
+    RESTORE_STATUS="fail"          # verified integrity mismatch → overall fail
     RESTORE_SUCCESS_BOOL="false"
     echo "       row_count invariant FAIL: src=${SRC_COUNT} tmp=${TMP_COUNT}." >&2
   fi
+else
+  # Row count could not be verified — leave ROW_COUNT_VERIFIED=false. The emitter
+  # records row_count_unverified=true so the verdict is UNKNOWN (not db-present PASS).
+  echo "       row_count UNVERIFIED (src='${SRC_COUNT:-}' tmp='${TMP_COUNT:-}') → UNKNOWN." >&2
 fi
 
-if [[ "$ROW_CHECK_RAN" != "true" ]]; then
-  # FALLBACK invariant: assert RUNNABLE + target database present.
-  INVARIANT="runnable_db_present"
-  echo "       row_count check unavailable — using runnable_db_present fallback." >&2
-
-  # validate: `gcloud sql instances describe --format='value(state)'` → RUNNABLE.
-  STATE="$(
-    gcloud sql instances describe "$TMP" --project="$PROJECT" \
-      --format='value(state)' 2>/dev/null || true
-  )"
-  # validate: `gcloud sql databases list --instance=... --format='value(name)'`.
-  DB_PRESENT="$(
-    gcloud sql databases list --instance="$TMP" --project="$PROJECT" \
-      --filter="name=${SQL_DB}" --format='value(name)' 2>/dev/null || true
-  )"
-
-  if [[ "$STATE" == "RUNNABLE" && "$DB_PRESENT" == "$SQL_DB" ]]; then
-    ROW_COUNT_MATCH="false"   # row count was not the invariant used
-    echo "       fallback invariant PASS: state=RUNNABLE db=${SQL_DB} present." >&2
-  else
-    RESTORE_STATUS="fail"
-    RESTORE_SUCCESS_BOOL="false"
-    echo "       fallback invariant FAIL: state=${STATE:-?} db_present=${DB_PRESENT:-no}." >&2
-  fi
-fi
-
-# Normal completion → trap teardown runs, deletes $TMP, and emits the record.
+# Normal completion → trap teardown runs, reaps the proxies, deletes $TMP, emits record.
 echo "Restore harness complete (record on teardown)." >&2
