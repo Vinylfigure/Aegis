@@ -14,7 +14,9 @@ WORKDIR /app
 
 COPY pyproject.toml ./
 COPY src/ ./src/
-RUN pip install --upgrade pip && pip install .
+# Install the [dashboard] extra too (Streamlit) so the same image can run the
+# read-only auditor dashboard service; the collector job / trigger service ignore it.
+RUN pip install --upgrade pip && pip install ".[dashboard]"
 
 # Cloud Run sets $PORT for services; default to a one-shot run for jobs.
 CMD ["python", "-c", "import aegis; print(f'aegis {aegis.__version__} container ready')"]

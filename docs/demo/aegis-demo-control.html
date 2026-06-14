@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aegis — Demo Operator Copy-Panel</title>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b22; --panel2:#1c2230; --line:#30363d;
+    --ink:#e6edf3; --muted:#9da7b3; --mono:#cdd9e5;
+    --pass:#3fb950; --fail:#f85149; --unknown:#d29922; --accent:#58a6ff; --headline:#bc8cff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    line-height:1.5;padding:0 0 80px}
+  header{position:sticky;top:0;z-index:10;background:linear-gradient(180deg,#0d1117 70%,rgba(13,17,23,0));
+    padding:22px 28px 16px;border-bottom:1px solid var(--line)}
+  h1{margin:0 0 4px;font-size:20px;letter-spacing:.2px}
+  .banner{margin:10px 0 0;padding:10px 14px;border:1px solid #2d3a2f;background:#11231a;
+    border-radius:8px;color:#aee0bd;font-size:13px}
+  .banner b{color:#7ee2a8}
+  .wrap{max-width:1080px;margin:0 auto;padding:24px 28px}
+  .sub{color:var(--muted);font-size:13px;margin:2px 0 0}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;
+    padding:16px 18px;margin:14px 0}
+  .card.headline{border-color:#43355f;background:linear-gradient(180deg,#1b1530,#161b22)}
+  .top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .badge{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;font-weight:600;
+    padding:3px 8px;border-radius:6px;background:#21262d;border:1px solid var(--line);color:var(--mono)}
+  .arrow{font-family:ui-monospace,monospace;font-size:13px;font-weight:600}
+  .arrow.fail{color:var(--fail)} .arrow.unknown{color:var(--unknown)}
+  .ttl{font-weight:600;font-size:15px}
+  .star{color:var(--headline);font-size:13px;border:1px solid #43355f;border-radius:20px;padding:2px 9px}
+  .plain{color:var(--muted);font-size:13px;margin:8px 0 0}
+  .row{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+  button.copy{cursor:pointer;border:1px solid var(--line);background:var(--panel2);color:var(--ink);
+    font-size:13px;font-weight:600;padding:9px 14px;border-radius:8px;display:inline-flex;align-items:center;gap:8px}
+  button.copy:hover{border-color:var(--accent)}
+  button.copy.apply{border-color:#5a2d2f} button.copy.apply:hover{border-color:var(--fail)}
+  button.copy.revert{border-color:#2d4a36} button.copy.revert:hover{border-color:var(--pass)}
+  button.copy .cmd{font-family:ui-monospace,monospace;color:var(--muted);font-weight:400;font-size:12px}
+  .ok{color:var(--pass);font-size:12px;font-weight:600;opacity:0;transition:opacity .15s}
+  .ok.show{opacity:1}
+  .meta{margin-top:12px;font-size:12.5px;color:var(--muted);display:grid;gap:6px}
+  .meta b{color:var(--ink);font-weight:600}
+  .meta a{color:var(--accent);text-decoration:none} .meta a:hover{text-decoration:underline}
+  .chat{font-family:ui-monospace,monospace;color:var(--mono);background:#0b1f17;border:1px solid #1d3a2a;
+    padding:6px 9px;border-radius:6px;display:inline-block}
+  .chat.unknown{background:#241d0b;border-color:#3a2f1d}
+  .det{font-size:12px;color:#e3c879;background:#241d0b;border:1px solid #3a2f1d;border-radius:6px;padding:8px 10px;margin-top:8px}
+  footer{max-width:1080px;margin:30px auto 0;padding:0 28px;color:var(--muted);font-size:12px}
+  kbd{font-family:ui-monospace,monospace;background:#21262d;border:1px solid var(--line);border-radius:4px;padding:1px 6px;font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Aegis — Demo Operator Copy-Panel</h1>
+  <div class="sub">Click a button to <b>copy</b> the reviewed command. Paste it into your <b>admin terminal</b> and run it there, in view of the audience.</div>
+  <div class="banner"><b>This page mutates nothing.</b> It is static HTML — buttons only place text on your clipboard. The only thing that changes GCP is <code>scripts/demo_mutate.sh</code>, run by you in the terminal (allowlisted · reversible · named test principals · separation-of-duties).</div>
+</header>
+<div class="wrap">
+  <div class="card" style="border-color:#2d3f5a;background:#111a26">
+    <div class="ttl">① Force a collection run (don't wait on the asset feed)</div>
+    <div class="plain">After applying a mutation, fire a run so the verdict flips within seconds.</div>
+    <div class="row">
+      <button class="copy" data-cmd="gcloud run jobs execute aegis-collector --region europe-west1 --project aegis-8472">
+        Copy: force a run <span class="cmd">gcloud run jobs execute aegis-collector …</span></button>
+      <span class="ok">✓ copied</span>
+    </div>
+  </div>
+  <div class="card" style="border-color:#2d4563;background:#111d2a">
+    <div class="ttl">② Start the dashboard proxy (before the demo begins)</div>
+    <div class="plain">Run in a side terminal so the viewer can watch tiles flip live. Then open <code>http://localhost:8080</code>. The dashboard reads via its own read-only SA — least privilege, even though you open it as admin.</div>
+    <div class="row">
+      <button class="copy" data-cmd="gcloud run services proxy aegis-dashboard --region europe-west1 --port 8080">
+        Copy: start dashboard proxy <span class="cmd">gcloud run services proxy aegis-dashboard …</span></button>
+      <span class="ok">✓ copied</span>
+    </div>
+  </div>
+  <div id="cards"></div>
+</div>
+<footer>
+  Tip: <kbd>Cmd/Ctrl</kbd>+<kbd>V</kbd> into the admin terminal. Every <b>Apply</b> has a matching <b>Revert</b>. Run revert before moving to the next control so each beat starts from a known-good state.
+</footer>
+
+<script>
+const CONTROLS = [
+ { id:'cp9_backups', control:'CP-9', kind:'fail', arrow:'PASS → FAIL',
+   title:'Disable Cloud SQL automated backups',
+   plain:'Turns off automated backups on the demo Cloud SQL instance — backup posture no longer meets CP-9.',
+   target:'aegis-sql-demo (host aegis-8472)',
+   console:{label:'Cloud SQL → aegis-sql-demo → Backups', url:'https://console.cloud.google.com/sql/instances/aegis-sql-demo/backups?project=aegis-8472'},
+   chat:'CP-9 | aegis-sql-demo: PASS → FAIL' },
+ { id:'au2_exempt', control:'AU-2', kind:'fail', arrow:'PASS → FAIL',
+   title:'Add an audit-log exemption (also trips a real-time alert)',
+   plain:'Adds an exemptedMember to a project’s auditConfigs, blinding audit coverage for that principal.',
+   target:'aegis-app-nobackup-8472',
+   console:{label:'IAM & Admin → Audit Logs (aegis-app-nobackup-8472)', url:'https://console.cloud.google.com/iam-admin/audit?project=aegis-app-nobackup-8472'},
+   chat:'AU-2 | aegis-app-nobackup-8472: PASS → FAIL',
+   detective:'Also trips the log-match alert policy "Aegis — logging audit-config change detected" (metric aegis_auditconfig_changes) — a real-time detective alert independent of the collector.' },
+ { id:'au6_exclusion', control:'AU-6', kind:'fail', arrow:'PASS → FAIL',
+   title:'Add a silent exclusion to the org log sink',
+   plain:'Adds an exclusion filter to the org sink so a class of logs is silently dropped from central aggregation.',
+   target:'aegis-org-sink (org 681788728139)',
+   console:{label:'Logging → Logs Router → aegis-org-sink', url:'https://console.cloud.google.com/logs/router?project=aegis-8472'},
+   chat:'AU-6 | aegis-org-sink: PASS → FAIL' },
+ { id:'au94_iam', control:'AU-9(4)', kind:'fail', arrow:'PASS → FAIL',
+   title:'Grant a non-privileged read on the central log bucket',
+   plain:'Adds a named test SA as objectViewer on the central log bucket — read access now exceeds the privileged set.',
+   target:'gs://aegis-central-logs-aegis-8472',
+   console:{label:'Storage → aegis-central-logs-aegis-8472 → Permissions', url:'https://console.cloud.google.com/storage/browser/aegis-central-logs-aegis-8472;tab=permissions?project=aegis-8472'},
+   chat:'AU-9(4) | aegis-central-logs-aegis-8472: PASS → FAIL' },
+ { id:'au11_retention', control:'AU-11', kind:'fail', arrow:'PASS → FAIL',
+   title:'Lower log retention below 365 days (throwaway bucket)',
+   plain:'Sets retention to 30d (<365d) on a disposable bucket — fails the audit-record retention floor. Never touches real/locked buckets.',
+   target:'gs://aegis-demo-lock-demo (throwaway)',
+   console:{label:'Storage → aegis-demo-lock-demo', url:'https://console.cloud.google.com/storage/browser/aegis-demo-lock-demo?project=aegis-8472'},
+   chat:'AU-11 | aegis-demo-lock-demo: PASS → FAIL' },
+ { id:'cp6_colocate', control:'CP-6', kind:'fail', arrow:'PASS → FAIL',
+   title:'Co-locate Cloud SQL backups in-region',
+   plain:'Points backups to the same region as primary — no longer offsite/region-separated, failing CP-6.',
+   target:'aegis-sql-demo (europe-west1)',
+   console:{label:'Cloud SQL → aegis-sql-demo → Backups', url:'https://console.cloud.google.com/sql/instances/aegis-sql-demo/backups?project=aegis-8472'},
+   chat:'CP-6 | aegis-sql-demo: PASS → FAIL' },
+ { id:'lov_unknown', control:'CP-9', kind:'unknown', arrow:'FAIL → UNKNOWN', headline:true,
+   title:'Loss of visibility — revoke the collector’s read',
+   plain:'The headline beat: an attacker who can’t fix a FAIL tries to HIDE it by cutting the collector’s read. Aegis records UNKNOWN — never a synthesized PASS.',
+   target:'aegis-app-noaudit-8472 (collector cloudsql.viewer revoked)',
+   console:{label:'IAM & Admin → IAM (aegis-app-noaudit-8472)', url:'https://console.cloud.google.com/iam-admin/iam?project=aegis-app-noaudit-8472'},
+   chat:'CP-9 | aegis-app-noaudit-8472: FAIL → UNKNOWN ⚠ loss-of-visibility' },
+];
+
+function cmd(id, action){ return `bash scripts/demo_mutate.sh ${id} ${action}`; }
+
+function flash(el){ el.classList.add('show'); setTimeout(()=>el.classList.remove('show'), 1400); }
+async function copy(text, okEl){
+  try{ await navigator.clipboard.writeText(text); }
+  catch(e){ const t=document.createElement('textarea'); t.value=text; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); }
+  flash(okEl);
+}
+document.querySelectorAll('button.copy[data-cmd]').forEach(b=>{
+  const ok=b.parentElement.querySelector('.ok');
+  b.addEventListener('click',()=>copy(b.dataset.cmd, ok));
+});
+
+const root=document.getElementById('cards');
+CONTROLS.forEach(c=>{
+  const div=document.createElement('div');
+  div.className='card'+(c.headline?' headline':'');
+  div.innerHTML=`
+    <div class="top">
+      <span class="badge">${c.control}</span>
+      <span class="arrow ${c.kind}">${c.arrow}</span>
+      <span class="ttl">${c.title}</span>
+      ${c.headline?'<span class="star">★ headline</span>':''}
+    </div>
+    <div class="plain">${c.plain}</div>
+    <div class="row">
+      <button class="copy apply">Copy Apply <span class="cmd">${cmd(c.id,'apply')}</span></button>
+      <button class="copy revert">Copy Revert <span class="cmd">${cmd(c.id,'revert')}</span></button>
+      <span class="ok">✓ copied</span>
+    </div>
+    <div class="meta">
+      <div><b>Target:</b> ${c.target}</div>
+      <div><b>See it:</b> <a href="${c.console.url}" target="_blank" rel="noopener">${c.console.label} ↗</a></div>
+      <div><b>Expected alert:</b> <span class="chat ${c.kind}">${c.chat}</span></div>
+    </div>
+    ${c.detective?`<div class="det">🔔 ${c.detective}</div>`:''}`;
+  const ok=div.querySelector('.ok');
+  div.querySelector('.apply').addEventListener('click',()=>copy(cmd(c.id,'apply'), ok));
+  div.querySelector('.revert').addEventListener('click',()=>copy(cmd(c.id,'revert'), ok));
+  root.appendChild(div);
+});
+</script>
+</body>
+</html>

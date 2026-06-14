@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aegis — Demo Day Run-of-Show</title>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b22; --panel2:#1c2230; --line:#30363d;
+    --ink:#e6edf3; --muted:#9da7b3; --mono:#cdd9e5;
+    --pass:#3fb950; --fail:#f85149; --unknown:#d29922; --accent:#58a6ff; --headline:#bc8cff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    line-height:1.55;padding:30px 22px 90px}
+  .wrap{max-width:880px;margin:0 auto}
+  h1{font-size:26px;margin:0 0 4px}
+  .lede{color:var(--muted);margin:0 0 22px}
+  h2{font-size:13px;text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin:26px 0 10px}
+  .pre{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin:10px 0}
+  .pre label{display:flex;gap:10px;align-items:flex-start;font-size:14px;margin:7px 0;cursor:pointer}
+  .pre input{margin-top:4px}
+  .beat{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:12px 0;
+    display:grid;grid-template-columns:34px 1fr;gap:14px}
+  .beat.head{border-color:#43355f;background:linear-gradient(180deg,#160f24,#161b22)}
+  .num{font-weight:800;font-size:18px;color:var(--accent);text-align:center}
+  .beat.head .num{color:var(--headline)}
+  .beat .ttl{font-weight:700;font-size:16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .arrow{font-family:ui-monospace,monospace;font-weight:700;font-size:12px}
+  .arrow.fail{color:var(--fail)} .arrow.unknown{color:var(--unknown)}
+  .step{font-size:14px;margin:8px 0 0}
+  .step b{color:#fff}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#0b1016;border:1px solid var(--line);
+    border-radius:5px;padding:2px 7px;font-size:12.5px;color:var(--mono)}
+  .point{color:var(--accent)}
+  .say{color:var(--muted);font-style:italic}
+  .chat{font-family:ui-monospace,monospace;background:#0b1f17;border:1px solid #1d3a2a;border-radius:6px;
+    padding:4px 8px;display:inline-block;color:#aee0bd;font-size:12.5px}
+  .chat.unknown{background:#241d0b;border-color:#3a2f1d;color:#e3c879}
+  .note{border:1px solid #3a2f1d;background:#1c1708;border-radius:10px;padding:12px 16px;margin:12px 0;font-size:14px;color:#e3c879}
+  .note.good{border-color:#1d3a2a;background:#0c1c14;color:#aee0bd}
+  a{color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Aegis — Demo Day Run-of-Show</h1>
+  <p class="lede">The on-camera loop, stripped to what you click and say. Deep detail lives in the <a href="aegis-practice-guide.html">practice guide</a>; commands live on the <a href="aegis-demo-control.html">copy-panel</a>.</p>
+
+  <h2>Pre-flight (tick before you start)</h2>
+  <div class="pre">
+    <label><input type="checkbox"> Fleet bootstrapped (3 projects, mixed posture) and boundary folder set.</label>
+    <label><input type="checkbox"> Baseline collector run executed <b>twice</b> (past cold-start — every control has a prior verdict).</label>
+    <label><input type="checkbox"> Read-only viewer browser open (screen-shared); admin terminal ready (not mirrored).</label>
+    <label><input type="checkbox"> Copy-panel open; <a href="https://console.cloud.google.com/logs/query?project=aegis-8472" target="_blank" rel="noopener">Logs Explorer</a> + <a href="https://console.cloud.google.com/bigquery?project=aegis-8472" target="_blank" rel="noopener">BigQuery</a> tabs ready.</label>
+    <label><input type="checkbox"> Google Chat space visible on screen.</label>
+    <label><input type="checkbox"> <code>gcloud config get-value project</code> → <code>aegis-8472</code>.</label>
+    <label><input type="checkbox"> Dashboard proxy running in a side terminal: <code>gcloud run services proxy aegis-dashboard --region europe-west1 --port 8080</code>; <code>http://localhost:8080</code> open in the viewer browser.</label>
+  </div>
+
+  <div class="note good"><b>Open with the posture (10s).</b> "Everything you'll see is read-only and deterministic. The only thing that changes config is one reviewed, reversible script I run by hand — no automation can mutate the cloud."</div>
+
+  <h2>The beats (recommended order)</h2>
+
+  <div class="beat">
+    <div class="num">1</div>
+    <div>
+      <div class="ttl">Warm-up: backups off <span class="arrow fail">CP-9 PASS → FAIL</span></div>
+      <div class="step"><b>Do:</b> copy-panel → <code>cp9_backups</code> Apply → paste in terminal → force a run.</div>
+      <div class="step"><b><span class="point">Point:</span></b> Cloud SQL → aegis-sql-demo → Backups (now off) → BigQuery row flips to FAIL.</div>
+      <div class="step"><b>Alert:</b> <span class="chat">CP-9 | aegis-sql-demo: PASS → FAIL</span></div>
+      <div class="step say">"A real config change, caught and evidenced within seconds." → Revert.</div>
+    </div>
+  </div>
+
+  <div class="beat">
+    <div class="num">2</div>
+    <div>
+      <div class="ttl">Double signal: audit exemption <span class="arrow fail">AU-2 PASS → FAIL</span></div>
+      <div class="step"><b>Do:</b> copy-panel → <code>au2_exempt</code> Apply → force a run.</div>
+      <div class="step"><b><span class="point">Point:</span></b> two alerts — the collector verdict flip <i>and</i> the real-time detective policy "audit-config change detected" in <a href="https://console.cloud.google.com/monitoring/alerting?project=aegis-8472" target="_blank" rel="noopener">Monitoring → Alerting</a>.</div>
+      <div class="step"><b>Alert:</b> <span class="chat">AU-2 | aegis-app-nobackup-8472: PASS → FAIL</span></div>
+      <div class="step say">"Deterministic evidence and a real-time tripwire — two independent layers." → Revert.</div>
+    </div>
+  </div>
+
+  <div class="beat head">
+    <div class="num">3</div>
+    <div>
+      <div class="ttl">Headline: hide a failure <span class="arrow unknown">FAIL → UNKNOWN</span></div>
+      <div class="step"><b>Do:</b> copy-panel → <code>lov_unknown</code> Apply → force a run.</div>
+      <div class="step"><b><span class="point">Point:</span></b> the collector lost its read on this project. A naive scanner would now say PASS. Aegis says <b>UNKNOWN</b>.</div>
+      <div class="step"><b>Alert:</b> <span class="chat unknown">CP-9 | aegis-app-noaudit-8472: FAIL → UNKNOWN ⚠ loss-of-visibility</span></div>
+      <div class="step say">"You cannot hide a failure from Aegis by blinding it. Absence of evidence is never evidence of compliance." → Revert.</div>
+    </div>
+  </div>
+
+  <h2>Optional extra beats (if time / questions)</h2>
+  <div class="beat"><div class="num">+</div><div>
+    <div class="ttl"><code>au6_exclusion</code> — silent log exclusion <span class="arrow fail">AU-6 PASS → FAIL</span></div>
+    <div class="step say">For "what if someone quietly drops logs from aggregation?"</div>
+  </div></div>
+  <div class="beat"><div class="num">+</div><div>
+    <div class="ttl"><code>au94_iam</code> — over-broad read on logs <span class="arrow fail">AU-9(4) PASS → FAIL</span></div>
+  </div></div>
+  <div class="beat"><div class="num">+</div><div>
+    <div class="ttl"><code>au11_retention</code> · <code>cp6_colocate</code> — retention &amp; offsite posture <span class="arrow fail">PASS → FAIL</span></div>
+  </div></div>
+
+  <h2>Dashboard finale (the live auditor proof)</h2>
+  <div class="note good"><b>Setup (before you start):</b> in a side terminal run <code>gcloud run services proxy aegis-dashboard --region europe-west1 --port 8080</code> and open <code>http://localhost:8080</code> in the viewer browser. Keep it visible through the beats.</div>
+  <div class="beat head">
+    <div class="num">★</div>
+    <div>
+      <div class="ttl">After each beat: watch the tile flip on the live dashboard</div>
+      <div class="step"><b>Do:</b> after you force a run and the Chat alert lands, glance at the dashboard — the control's tile flips (PASS→FAIL red, FAIL→UNKNOWN amber).</div>
+      <div class="step"><b><span class="point">Point:</span></b> "This is the auditor's real view — reading live evidence, computed in real time. Not a mock, not a screenshot."</div>
+      <div class="step say">"Three signals at once: the Chat transition, the BigQuery row, and the dashboard tile — same verdict, three independent surfaces."</div>
+    </div>
+  </div>
+  <div class="note good"><b>Least-privilege line:</b> "I'm viewing this as an org admin, but the dashboard reads evidence through its own read-only service account — it can't mutate anything, and it re-verifies every record's hash on sample."</div>
+</div>
+</body>
+</html>

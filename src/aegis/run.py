@@ -30,7 +30,8 @@ from aegis.evidence.reconcile import (
     run_state,
 )
 from aegis.evidence.store import index_record, write_record
-from aegis.schema import canonical_json
+from aegis.oscal import build_assessment_results
+from aegis.schema import EvidenceRecord, canonical_json
 
 
 def new_run_id() -> str:
@@ -92,6 +93,21 @@ def _write_run_object(bucket: str, run_id: str, name: str, payload: dict) -> str
         canonical_json(payload), content_type="application/json", if_generation_match=0
     )
     return f"gs://{bucket}/{path}"
+
+
+def _oscal_canonical_record(records: list[EvidenceRecord]) -> EvidenceRecord | None:
+    """Pick ONE stable record to project into the OSCAL stretch artifact.
+
+    Deterministic so the export is recomputable: prefer the host AU-3 audit-content
+    record, otherwise the lexicographically smallest record_hash. Returns None when
+    there is nothing to project.
+    """
+    if not records:
+        return None
+    au3 = sorted((r for r in records if r.control_id == "AU-3"), key=lambda r: r.record_hash)
+    if au3:
+        return au3[0]
+    return min(records, key=lambda r: r.record_hash)
 
 
 def run(config: Config | None = None) -> dict:
@@ -194,6 +210,18 @@ def run(config: Config | None = None) -> dict:
         _write_run_object(config.evidence_bucket, run_id, "run_digest", asdict(digest))
     except Exception as exc:  # noqa: BLE001
         print(f"[aegis] run-object write error: {exc}")
+
+    # 5b. OSCAL stretch artifact — one schema-valid Assessment-Results doc projected
+    #     from a single immutable record (derived, not authoritative; never fails the run).
+    canonical = _oscal_canonical_record(records)
+    if canonical is not None:
+        try:
+            _write_run_object(
+                config.evidence_bucket, run_id, "oscal_assessment_results",
+                build_assessment_results(canonical),
+            )
+        except Exception as exc:  # noqa: BLE001 — OSCAL export must not fail the run
+            print(f"[aegis] oscal export error: {exc}")
 
     # 6. Alert on transitions (vs prior run)
     prev_state = _load_prev_state(config, run_id)

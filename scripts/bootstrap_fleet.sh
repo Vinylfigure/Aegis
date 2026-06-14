@@ -289,8 +289,10 @@ echo "      labelling regulated data stores (A=${HOST_SQL}, B=${SQL_B}); leaving
 for PR in "${PROJECT}:${HOST_SQL}" "${PROJECT_B}:${SQL_B}"; do
   pr_project="${PR%%:*}"; pr_sql="${PR##*:}"
   if gcloud sql instances describe "$pr_sql" --project "$pr_project" >/dev/null 2>&1; then
-    # validate: `gcloud sql instances patch <i> --update-labels=k=v`
-    gcloud sql instances patch "$pr_sql" --project "$pr_project" \
+    # validate: `--update-labels` on sql instances is BETA-only (not GA) — confirmed
+    # at runtime: GA `gcloud sql instances patch --update-labels` errors with
+    # "available in one or more alternate release tracks. Try: gcloud beta …".
+    gcloud beta sql instances patch "$pr_sql" --project "$pr_project" \
       --update-labels=data-classification=regulated --quiet >/dev/null
     echo "        labelled ${pr_project}/${pr_sql} data-classification=regulated."
   else

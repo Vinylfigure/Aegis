@@ -4,8 +4,9 @@
 # PreToolUse hook blocks ad-hoc gcloud mutations but allows this allowlisted script.
 #
 # Provisions: 6 missing APIs, a versioned evidence bucket (retention set, NOT
-# locked), a BigQuery index dataset, a Pub/Sub topic, and two SoD service accounts
-# (collector = read-only + write-once; admin = lock authority). NO keys downloaded.
+# locked), a BigQuery index dataset, a Pub/Sub topic, and three SoD service accounts
+# (collector = read-only + write-once; admin = lock authority; dashboard = read-only
+# BQ navigation + GCS evidence read). NO keys downloaded.
 #
 # Usage: bash scripts/bootstrap_gcp.sh
 set -euo pipefail
@@ -17,8 +18,10 @@ DATASET="${AEGIS_DATASET:-aegis_evidence}"
 TOPIC="${AEGIS_TOPIC:-aegis-runs}"
 COLLECTOR_SA="aegis-collector"
 ADMIN_SA="aegis-admin"
+DASHBOARD_SA="aegis-dashboard"
 COLLECTOR_EMAIL="${COLLECTOR_SA}@${PROJECT}.iam.gserviceaccount.com"
 ADMIN_EMAIL="${ADMIN_SA}@${PROJECT}.iam.gserviceaccount.com"
+DASHBOARD_EMAIL="${DASHBOARD_SA}@${PROJECT}.iam.gserviceaccount.com"
 
 echo "[1/5] Enabling required APIs (idempotent)..."
 gcloud services enable \
@@ -49,7 +52,7 @@ gcloud pubsub topics describe "$TOPIC" --project "$PROJECT" >/dev/null 2>&1 || \
   gcloud pubsub topics create "$TOPIC" --project "$PROJECT"
 
 echo "[5/5] Service accounts (SoD — no key JSON downloaded; use WIF/attached SA)..."
-for SA in "$COLLECTOR_SA" "$ADMIN_SA"; do
+for SA in "$COLLECTOR_SA" "$ADMIN_SA" "$DASHBOARD_SA"; do
   gcloud iam service-accounts describe "${SA}@${PROJECT}.iam.gserviceaccount.com" \
     --project "$PROJECT" >/dev/null 2>&1 || \
     gcloud iam service-accounts create "$SA" --project "$PROJECT" --display-name "Aegis ${SA}"
@@ -70,6 +73,15 @@ gcloud storage buckets add-iam-policy-binding "gs://${BUCKET}" \
 echo "      admin → owns the bucket/lock (collector cannot weaken its own store)"
 gcloud storage buckets add-iam-policy-binding "gs://${BUCKET}" \
   --member "serviceAccount:${ADMIN_EMAIL}" --role roles/storage.admin \
+  --project "$PROJECT" >/dev/null
+
+echo "      dashboard → READ-ONLY: BQ navigation (query) + GCS evidence read (no write/delete)"
+for ROLE in roles/bigquery.dataViewer roles/bigquery.jobUser; do
+  gcloud projects add-iam-policy-binding "$PROJECT" \
+    --member "serviceAccount:${DASHBOARD_EMAIL}" --role "$ROLE" --condition=None >/dev/null
+done
+gcloud storage buckets add-iam-policy-binding "gs://${BUCKET}" \
+  --member "serviceAccount:${DASHBOARD_EMAIL}" --role roles/storage.objectViewer \
   --project "$PROJECT" >/dev/null
 
 echo "== Bootstrap complete. Run 'bash scripts/verify_gcp.sh' to confirm. =="

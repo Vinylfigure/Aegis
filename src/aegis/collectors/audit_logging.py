@@ -305,12 +305,25 @@ def _collect_project(
         da_raw = {"eligible": project in (data_access_eligible or set()),
                   "data_read": "DATA_READ" in lt,
                   "data_write": "DATA_WRITE" in lt}
+        # AU-3 audit-content coverage: required event-class log types enabled (an
+        # enabled Cloud Audit Log entry structurally carries who/when/what/where/
+        # outcome/source). Admin Activity is always-on in GCP.
+        au3_raw = {"enabled_log_types": lt,
+                   "required_log_types": ["ADMIN_READ", "DATA_READ", "DATA_WRITE"],
+                   "admin_activity_always_on": True}
     else:
         da_raw = {"error": ac["error"]}
+        au3_raw = {"error": ac["error"]}
     records.append(
         _make(config, run_id, "AU-2", ["FedRAMP-High:AU-2", "SOC2:C1.1"],
               res("data_access_config", project),
               "cloudresourcemanager.projects.getIamPolicy", da_raw, "data_access")
+    )
+    records.append(
+        _make(config, run_id, "AU-3",
+              ["FedRAMP-High:AU-3", "FedRAMP-High:AU-3(1)", "SOC2:CC7.2"],
+              res("audit_content_config", project),
+              "cloudresourcemanager.projects.getIamPolicy", au3_raw, "AU-3")
     )
 
     # CM-5 prevention — read IAM Deny + Org Policy guardrails (truthful FAIL if none)
@@ -358,6 +371,10 @@ def _project_unknowns(config: Config, run_id: str, project: str, region: str,
         _make(config, run_id, "AU-2", ["FedRAMP-High:AU-2", "SOC2:C1.1"],
               res("data_access_config", project),
               "cloudresourcemanager.projects.getIamPolicy", err, "data_access"),
+        _make(config, run_id, "AU-3",
+              ["FedRAMP-High:AU-3", "FedRAMP-High:AU-3(1)", "SOC2:CC7.2"],
+              res("audit_content_config", project),
+              "cloudresourcemanager.projects.getIamPolicy", err, "AU-3"),
         _make(config, run_id, "CM-5", ["FedRAMP-High:CM-5", "FedRAMP-High:AC-6(9)"],
               res("preventive_guardrails", project),
               "iam.policies.listPolicies+orgpolicy.policies.list", err, "prevention"),
