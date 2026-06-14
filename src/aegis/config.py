@@ -26,6 +26,17 @@ class Config:
     regions: list[str] = field(default_factory=list)
     policy_version: str = DEFAULT_POLICY_VERSION
     collector_version: str = DEFAULT_COLLECTOR_VERSION
+    # Optional event-driven SCOPE: when set, the run collects ONLY this changed
+    # asset (type, optionally a specific resource) instead of a full org sweep.
+    # The hourly scheduled run leaves these empty (full-sweep completeness floor).
+    scope_asset_type: str = ""
+    scope_asset_name: str = ""
+
+    def scope(self) -> dict | None:
+        """The event scope as a dict, or None for a full-sweep run."""
+        if not self.scope_asset_type:
+            return None
+        return {"asset_type": self.scope_asset_type, "asset_name": self.scope_asset_name}
 
 
 def load_config(env: dict | None = None) -> Config:
@@ -56,4 +67,6 @@ def load_config(env: dict | None = None) -> Config:
         regions=regions,
         policy_version=src.get("AEGIS_POLICY_VERSION", DEFAULT_POLICY_VERSION),
         collector_version=src.get("AEGIS_COLLECTOR_VERSION", DEFAULT_COLLECTOR_VERSION),
+        scope_asset_type=src.get("AEGIS_SCOPE_ASSET_TYPE", ""),
+        scope_asset_name=src.get("AEGIS_SCOPE_ASSET_NAME", ""),
     )

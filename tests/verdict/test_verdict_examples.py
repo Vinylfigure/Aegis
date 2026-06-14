@@ -49,6 +49,10 @@ CASES = [
     ),
     ("CP-9(2)", {"restore": "fail", "row_count_match": True, "elapsed_within_sla": True}, "FAIL"),
     ("CP-9(2)", {"restore": "success", "row_count_match": False, "elapsed_within_sla": True}, "FAIL"),
+    # restore succeeded but the row-count invariant could NOT be reliably verified
+    # (Auth-Proxy/seed path unavailable) → UNKNOWN, never a db-present synthesized PASS.
+    ("CP-9(2)", {"restore": "success", "row_count_unverified": True, "elapsed_within_sla": True}, "UNKNOWN"),
+    ("CP-9(2)", {"restore": "success", "elapsed_within_sla": True}, "UNKNOWN"),  # no row-count at all
     ("CP-9(2)", {"status_code": 403}, "UNKNOWN"),
     ("completeness", {"cai": 42, "list_api": 42}, "PASS"),
     ("completeness", {"cai": 42, "list_api": 41}, "FAIL"),

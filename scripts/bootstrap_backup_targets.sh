@@ -86,13 +86,12 @@ else
   echo "      database ${SQL_DB} already exists — skipping create."
 fi
 
-# Seed a few known rows so the restore harness has a deterministic integrity
-# invariant (row-count / checksum on a seeded table — Coverage Matrix §2).
-# validate: seeding requires a client connection. `gcloud sql connect` needs the
-# local `psql` client installed and TEMPORARILY authorizes the caller's public IP
-# on the instance (it edits authorized networks for ~5 min). This is BEST-EFFORT:
-# a failure here prints a warning but MUST NOT abort the script — the restore
-# harness carries a fallback invariant when the seed table is absent.
+# Seed a few known rows so the restore harness has a deterministic ROW-COUNT
+# integrity invariant on a seeded table (Coverage Matrix §2). Connectivity is via
+# the Cloud SQL Auth Proxy (IAM-auth, encrypted, NO temporary IP allowlist) — the
+# same reliable path the restore harness uses. BEST-EFFORT: a failure warns but
+# MUST NOT abort. If the seed is absent, the harness reports the row count as
+# UNVERIFIED and cp_9_2_restore returns UNKNOWN (never a synthesized PASS).
 SEED_SQL=$(cat <<SQL
 CREATE TABLE IF NOT EXISTS ${SEED_TABLE} (id int primary key, v text);
 INSERT INTO ${SEED_TABLE} (id, v) VALUES
@@ -102,17 +101,43 @@ INSERT INTO ${SEED_TABLE} (id, v) VALUES
 ON CONFLICT (id) DO NOTHING;
 SQL
 )
-if PGPASSWORD="$ROOTPW" gcloud sql connect "$SQL_INSTANCE" \
-     --project "$PROJECT" \
-     --user=postgres \
-     --database="$SQL_DB" \
-     --quiet <<<"$SEED_SQL" >/dev/null 2>&1; then
+PROXY_VERSION="${AEGIS_SQL_PROXY_VERSION:-2.11.0}"
+PROXY_BIN="${AEGIS_SQL_PROXY_BIN:-/tmp/cloud-sql-proxy-${PROXY_VERSION}}"
+SEED_PORT=5432
+PROXY_PID=""
+seed_via_proxy() {
+  command -v psql >/dev/null 2>&1 || return 3
+  command -v curl >/dev/null 2>&1 || return 3
+  if [[ ! -x "$PROXY_BIN" ]]; then
+    local os arch
+    os="$(uname -s | tr '[:upper:]' '[:lower:]')"; arch="$(uname -m)"
+    [[ "$arch" == "x86_64" ]] && arch="amd64"; [[ "$arch" == "aarch64" ]] && arch="arm64"
+    curl -fsSL -o "$PROXY_BIN" \
+      "https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v${PROXY_VERSION}/cloud-sql-proxy.${os}.${arch}" \
+      && chmod +x "$PROXY_BIN" || return 3
+  fi
+  local conn
+  conn="$(gcloud sql instances describe "$SQL_INSTANCE" --project "$PROJECT" \
+            --format='value(connectionName)' 2>/dev/null)"
+  [[ -n "$conn" ]] || return 3
+  "$PROXY_BIN" --address 127.0.0.1 --port "$SEED_PORT" "$conn" >>/tmp/aegis_sql_proxy.log 2>&1 &
+  PROXY_PID="$!"
+  for _ in $(seq 1 30); do
+    (exec 3<>"/dev/tcp/127.0.0.1/${SEED_PORT}") 2>/dev/null && { exec 3>&- 3<&-; break; }
+    sleep 0.5
+  done
+  PGPASSWORD="$ROOTPW" psql \
+    "host=127.0.0.1 port=${SEED_PORT} dbname=${SQL_DB} user=postgres sslmode=disable" \
+    -v ON_ERROR_STOP=1 -c "$SEED_SQL" >/dev/null 2>&1
+}
+if seed_via_proxy; then
   echo "      seeded ${SEED_TABLE} (3 rows, idempotent ON CONFLICT DO NOTHING)."
 else
-  echo "  ! WARN: could not seed ${SEED_TABLE} via 'gcloud sql connect' (needs psql client" >&2
-  echo "          + IP authorization, and the runtime-generated root password on an" >&2
-  echo "          existing instance). Continuing — restore harness has a fallback invariant." >&2
+  echo "  ! WARN: could not seed ${SEED_TABLE} via the Cloud SQL Auth Proxy (needs psql +" >&2
+  echo "          curl, and the root password on an existing instance). Continuing —" >&2
+  echo "          restore harness will report row count UNVERIFIED → CP-9(2) UNKNOWN." >&2
 fi
+[[ -n "$PROXY_PID" ]] && kill "$PROXY_PID" >/dev/null 2>&1 || true
 
 echo "[3/4] Compute disk + daily snapshot-schedule resource policy (attached)..."
 # Persistent disk Collector 2 inspects for CP-9(a) Compute backup posture.

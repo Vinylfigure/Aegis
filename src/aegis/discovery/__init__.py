@@ -37,8 +37,19 @@ def _err(exc: Exception) -> dict:
     return {"error": type(exc).__name__, "detail": str(exc)[:200]}
 
 
-def enumerate_org(organization_id: str, *, client=None) -> list[DiscoveredResource]:
-    """Enumerate Collector-1 in-scope assets across the org via CAI (deterministic)."""
+def enumerate_org(
+    organization_id: str,
+    *,
+    client=None,
+    asset_types: list[str] | None = None,
+    asset_name: str | None = None,
+) -> list[DiscoveredResource]:
+    """Enumerate in-scope assets across the org via CAI (deterministic).
+
+    `asset_types` narrows the enumeration to a single changed type for event-driven
+    scoped runs (default: the full C1 boundary). `asset_name` further filters to one
+    exact resource (the changed asset) so a scoped run touches just that resource.
+    """
     if client is None:
         from google.cloud import asset_v1
 
@@ -47,8 +58,10 @@ def enumerate_org(organization_id: str, *, client=None) -> list[DiscoveredResour
     scope = f"organizations/{organization_id}"
     out: list[DiscoveredResource] = []
     for r in client.search_all_resources(
-        request={"scope": scope, "asset_types": C1_ASSET_TYPES}
+        request={"scope": scope, "asset_types": asset_types or C1_ASSET_TYPES}
     ):
+        if asset_name and r.name != asset_name:
+            continue  # scoped run: only the changed resource
         out.append(
             DiscoveredResource(
                 project=(r.project or "").replace("projects/", ""),
@@ -60,12 +73,20 @@ def enumerate_org(organization_id: str, *, client=None) -> list[DiscoveredResour
     return out
 
 
-def list_api_count(organization_id: str, *, client=None) -> int:
+def list_api_count(
+    organization_id: str,
+    *,
+    client=None,
+    asset_types: list[str] | None = None,
+    asset_name: str | None = None,
+) -> int:
     """Independent second-source count of the same population (CAI list, separate call).
 
     Two non-adversarial-but-independently-fallible reads of the population catch
     ingestion lag / pagination bugs (PRD §6). Here the second source is a distinct
     CAI `list_assets` enumeration; per-service list APIs are added with each collector.
+    For scoped runs the same `asset_types` / `asset_name` narrowing is applied so the
+    two sources reconcile over the SAME (scoped) population.
     """
     if client is None:
         from google.cloud import asset_v1
@@ -74,13 +95,15 @@ def list_api_count(organization_id: str, *, client=None) -> int:
 
     parent = f"organizations/{organization_id}"
     count = 0
-    for _ in client.list_assets(
+    for asset in client.list_assets(
         request={
             "parent": parent,
-            "asset_types": C1_ASSET_TYPES,
+            "asset_types": asset_types or C1_ASSET_TYPES,
             "content_type": asset_content_type_resource(),
         }
     ):
+        if asset_name and asset.name != asset_name:
+            continue
         count += 1
     return count
 
@@ -92,8 +115,22 @@ def asset_content_type_resource() -> int:
     return asset_v1.ContentType.RESOURCE
 
 
-def discover(organization_id: str, *, client=None) -> tuple[list[DiscoveredResource], int]:
-    """Return (CAI-enumerated resources, independent list-API count) for reconciliation."""
-    resources = enumerate_org(organization_id, client=client)
-    second = list_api_count(organization_id, client=client)
+def discover(
+    organization_id: str,
+    *,
+    client=None,
+    asset_types: list[str] | None = None,
+    asset_name: str | None = None,
+) -> tuple[list[DiscoveredResource], int]:
+    """Return (CAI-enumerated resources, independent list-API count) for reconciliation.
+
+    Pass `asset_types` / `asset_name` for an event-driven scoped run; both sources are
+    narrowed identically so reconciliation compares like-for-like over the scoped subset.
+    """
+    resources = enumerate_org(
+        organization_id, client=client, asset_types=asset_types, asset_name=asset_name
+    )
+    second = list_api_count(
+        organization_id, client=client, asset_types=asset_types, asset_name=asset_name
+    )
     return resources, second

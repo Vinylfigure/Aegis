@@ -50,6 +50,47 @@ via the `ai-build-log` skill. **No secrets or non-public data ever appears here.
 
 ---
 
+### 2026-06-13 — Pass 4: Event-driven scoped collection + AI-build-log "improve" follow-through
+- **Tool(s):** Claude Code (plan-mode design → TDD implementation; **3 parallel Explore
+  sub-agents** to map the true state of the dashboard / Chat alerting / OSCAL before planning).
+- **Where:** Acted on the logged *Improve* items and built the live demo loop:
+  *(Pass 1)* a CI smoke test pinning every real GCP client import path; *(Pass 2)* the restore
+  integrity invariant now reads row-count over the **Cloud SQL Auth Proxy** (reliable, no IP
+  allowlist) and returns **UNKNOWN** when it can't verify — never a db-present PASS; *(Pass 3)*
+  `run.invoker` scoped to the specific job for both the scheduler **and** the new trigger SA;
+  and the **event trigger** itself — a debounced `aegis-trigger` Cloud Run *service* that
+  consumes the CAI feed and kicks a **scoped** `jobs.run` (scope plumbed through
+  config→discovery→collectors→run). Chat webhook mounted from Secret Manager.
+- **Prompt (representative):** *"Make collection event-driven AND scale-safe at 20×: don't run
+  per event — debounce + scope to the changed asset; keep the hourly sweep as the completeness
+  floor; and make the restore invariant honest (row-count or UNKNOWN, never db-present-as-PASS)."*
+- **Validated / corrected — the AI-risk highlights:**
+  1. **Explore agents corrected two planning assumptions before any code:** the dashboard the
+     demo "updates" **did not exist** (only a streamlit extra), and "logs must show who-did-what /
+     OSCAL" is a *separate* workstream (Aegis verifies posture + produces evidence; it is **not**
+     the audit-log store). Both were deliberately deferred instead of silently scope-creeping.
+  2. **A scoped-run alert-storm bug, caught in design:** the old `_load_prev_state` read only the
+     single latest prior run, so interleaving scoped runs would see the changed resource as
+     ABSENT every time → false FAIL/UNKNOWN transitions. Fixed to the **per-(control,resource)
+     latest across all prior runs**; pinned with a transition-safety unit test
+     (`compute_transitions` must touch only `curr` keys).
+  3. **The "row-count already exists" trap:** the harness *had* row-count code but degraded to a
+     **db-present fallback that synthesizes a PASS** — the exact "weak check = compliance"
+     anti-pattern Aegis exists to flag. Changed `cp_9_2_restore` so an unverified invariant is
+     **UNKNOWN**; the PostToolUse verdict hook drove the contract change red→green.
+- **Risk mitigated:** *(a)* a weak invariant masquerading as a passing restore — now UNKNOWN,
+  on-message with the zero-trust thesis; *(b)* **event-driven run storms at scale** — the trigger
+  debounces (≤1 run/window via the job's own execution history) and runs *scoped* (~10–15s vs
+  ~1–2min full sweep), so 20× change volume can't fan out into overlapping full sweeps.
+- **Keep / improve:** *Keep* — Explore agents to verify assumptions before planning; TDD on the
+  frozen verdict contract via the hook. *Improve* — Auth-Proxy seeding/row-count still depends on
+  psql+proxy availability (UNKNOWN when absent); the deferred follow-on is the **AU-3
+  audit-content** verdict + **one schema-valid OSCAL** Assessment-Results record + the **Streamlit
+  dashboard**. *(The build-harness gitleaks-at-commit improve was consciously dropped — CI already
+  runs gitleaks on every PR/push.)*
+
+---
+
 ### 2026-06-13 — Pass 3: Deploy automation (collection runs continuously IN GCP)
 - **Tool(s):** Claude Code + `gcloud`/`gh`; GitHub Actions (keyless CD).
 - **Where:** Made collection run in GCP instead of from the laptop: a scheduled **Cloud Run Job**
