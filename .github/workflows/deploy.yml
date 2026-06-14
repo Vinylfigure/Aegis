@@ -74,7 +74,21 @@ jobs:
             --set-env-vars "AEGIS_PROJECT=${PROJECT},AEGIS_REGION=${REGION},AEGIS_COLLECTOR_JOB=aegis-collector"
 
       - name: Scope run.invoker to the job (scheduler + trigger SAs; least privilege)
-        run: bash scripts/bootstrap_run_iam.sh
+        # Only the narrow job-scoped invoker/viewer bindings here — these are within the
+        # deployer's run.admin. The full scripts/bootstrap_run_iam.sh (API enable, custom
+        # roles, org-policy, SA creation) is one-time owner-run setup, NOT a CD step, and
+        # would fail as the least-privilege deployer SA.
+        run: |
+          for SA in aegis-scheduler aegis-trigger; do
+            gcloud run jobs add-iam-policy-binding aegis-collector \
+              --region "${REGION}" --project "${PROJECT}" \
+              --member="serviceAccount:${SA}@${PROJECT}.iam.gserviceaccount.com" \
+              --role="roles/run.invoker" >/dev/null
+          done
+          gcloud run jobs add-iam-policy-binding aegis-collector \
+            --region "${REGION}" --project "${PROJECT}" \
+            --member="serviceAccount:aegis-trigger@${PROJECT}.iam.gserviceaccount.com" \
+            --role="roles/run.viewer" >/dev/null
 
       - name: Execute collector once (prove collection runs IN GCP, keyless)
         run: gcloud run jobs execute aegis-collector --region "${REGION}" --project "${PROJECT}" --wait
