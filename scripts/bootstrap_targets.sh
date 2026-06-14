@@ -111,8 +111,8 @@ create_metric "aegis_sink_deletions" \
 # Idempotent: skip if a policy with the same displayName already exists.
 PROJECT_ID_FULL="projects/${PROJECT}"
 
-create_metric_alert() {
-  local display="$1" metric="$2"
+create_log_alert() {
+  local display="$1" filter="$2"
   # Skip if a policy with this display name already exists.
   local existing
   existing="$(gcloud monitoring policies list --project "$PROJECT" \
@@ -122,42 +122,38 @@ create_metric_alert() {
     return 0
   fi
 
-  # Condition: any occurrence of the log-based metric in a 60s window crosses 0.
-  # The metric resource type for a user log-based counter metric is logging.googleapis.com/user/<name>.
-  local policy_file="${TMPDIR_POLICY}/aegis-alert-${metric}.json"
+  # Log-match condition (conditionMatchedLog): fires directly when a matching log
+  # entry appears — no metric/monitored-resource descriptor pairing required (which
+  # is invalid for brand-new user log-based counter metrics). Requires an
+  # alertStrategy.notificationRateLimit.
+  local safe="${display//[^a-zA-Z0-9]/_}"
+  local policy_file="${TMPDIR_POLICY}/aegis-alert-${safe}.json"
+  local json_filter
+  json_filter="$(printf '%s' "$filter" | jq -Rs .)"
   cat > "$policy_file" <<JSON
 {
   "displayName": "${display}",
   "combiner": "OR",
   "conditions": [
     {
-      "displayName": "${display} — any occurrence",
-      "conditionThreshold": {
-        "filter": "resource.type=\"global\" AND metric.type=\"logging.googleapis.com/user/${metric}\"",
-        "comparison": "COMPARISON_GT",
-        "thresholdValue": 0,
-        "duration": "0s",
-        "aggregations": [
-          {
-            "alignmentPeriod": "60s",
-            "perSeriesAligner": "ALIGN_COUNT"
-          }
-        ]
-      }
+      "displayName": "${display} — log match",
+      "conditionMatchedLog": { "filter": ${json_filter} }
     }
-  ]
+  ],
+  "alertStrategy": { "notificationRateLimit": { "period": "300s" } }
 }
 JSON
-  # validate: gcloud monitoring policies create --help (flag --policy-from-file).
-  # On older SDKs this command lives under 'gcloud alpha monitoring policies create'.
   gcloud monitoring policies create --project "$PROJECT" \
     --policy-from-file="$policy_file" >/dev/null
   echo "  created alert policy '${display}'."
 }
 
-create_metric_alert "Aegis — audit-config change detected" "aegis_auditconfig_changes"
-create_metric_alert "Aegis — evidence-bucket IAM change detected" "aegis_evidence_bucket_iam_changes"
-create_metric_alert "Aegis — logging sink deleted" "aegis_sink_deletions"
+create_log_alert "Aegis — logging audit-config change detected" \
+  'protoPayload.methodName="SetIamPolicy" AND protoPayload.serviceData.policyDelta.auditConfigDeltas:*'
+create_log_alert "Aegis — logging evidence-bucket IAM change detected" \
+  "protoPayload.methodName=\"storage.setIamPermissions\" AND resource.labels.bucket_name=\"${EVIDENCE_BUCKET}\""
+create_log_alert "Aegis — logging sink deleted" \
+  'protoPayload.methodName="google.logging.v2.ConfigServiceV2.DeleteSink"'
 
 # Reference the central project id so shellcheck/readers see it is intentional.
 : "${PROJECT_ID_FULL}"

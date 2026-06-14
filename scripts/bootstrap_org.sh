@@ -24,6 +24,9 @@ LOG_ADMIN="${AEGIS_LOG_ADMIN:-joe@yourvilly.com}"
 CENTRAL_BUCKET="${AEGIS_CENTRAL_LOG_BUCKET:-aegis-central-logs-${PROJECT}}"
 ORG_SINK="${AEGIS_ORG_SINK:-aegis-org-sink}"
 
+echo "[0/5] Enable APIs the collector reads (cloudresourcemanager for getIamPolicy/auditConfigs)..."
+gcloud services enable cloudresourcemanager.googleapis.com --project "$PROJECT"
+
 echo "[1/5] Collector SA -> org-level READ roles (idempotent)..."
 # Org-scoped viewer roles so the collector can enumerate/read across all children.
 # browser = resolve project metadata (project name/number/ancestry) org-wide.
@@ -36,15 +39,16 @@ echo "[2/5] ${LOG_ADMIN} -> roles/logging.admin at the org (needed to create the
 gcloud organizations add-iam-policy-binding "$ORG_ID" \
   --member="user:${LOG_ADMIN}" --role="roles/logging.admin" --condition=None >/dev/null
 
-echo "[3/5] Central log destination bucket (versioned + 365d retention, UNLOCKED)..."
+echo "[3/5] Central log destination bucket (365d retention, UNLOCKED)..."
 # ⚠️ Bucket Lock is ONE-WAY. This script never locks. The *locked* immutability
 # demo runs on a throwaway short-retention bucket created live (Playbook §4).
+# NOTE: a retention policy and Object Versioning are MUTUALLY EXCLUSIVE in GCS —
+# the central log destination uses a retention policy (AU-11), not versioning.
 if ! gcloud storage buckets describe "gs://${CENTRAL_BUCKET}" --project "$PROJECT" >/dev/null 2>&1; then
   gcloud storage buckets create "gs://${CENTRAL_BUCKET}" \
     --project "$PROJECT" --location "$REGION" \
     --uniform-bucket-level-access --public-access-prevention
 fi
-gcloud storage buckets update "gs://${CENTRAL_BUCKET}" --versioning --project "$PROJECT"
 gcloud storage buckets update "gs://${CENTRAL_BUCKET}" --retention-period=365d --project "$PROJECT" || true
 
 echo "[4/5] Org AGGREGATED sink (include-children, NO exclusions) -> central bucket..."

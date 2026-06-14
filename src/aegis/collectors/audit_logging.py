@@ -69,13 +69,15 @@ def _make(
 
 def _clients() -> dict:
     """Build read-only GCP clients (lazy import; auth via attached SA / ADC)."""
-    from google.cloud import logging_v2, monitoring_v3, storage
+    from google.cloud import monitoring_v3, storage
+    from google.cloud.logging_v2.services.config_service_v2 import ConfigServiceV2Client
+    from google.cloud.logging_v2.services.metrics_service_v2 import MetricsServiceV2Client
     from googleapiclient import discovery
 
     return {
         "storage": storage.Client(),
-        "logging_config": logging_v2.ConfigServiceV2Client(),
-        "logging_metrics": logging_v2.MetricsServiceV2Client(),
+        "logging_config": ConfigServiceV2Client(),
+        "logging_metrics": MetricsServiceV2Client(),
         "monitoring": monitoring_v3.AlertPolicyServiceClient(),
         "crm": discovery.build("cloudresourcemanager", "v1", cache_discovery=False),
     }
