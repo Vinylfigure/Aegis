@@ -99,8 +99,9 @@ def _latest_backup_age_h(sql, project: str, instance: str):
     return (datetime.now(timezone.utc) - end).total_seconds() / 3600.0
 
 
-def _collect_sql(config, run_id, sql, name_filter: str = "") -> list[EvidenceRecord]:
-    project = config.project
+def _collect_sql(config, run_id, sql, name_filter: str = "",
+                 project: str | None = None) -> list[EvidenceRecord]:
+    project = project or config.project
     records: list[EvidenceRecord] = []
     try:
         instances = _sql_instances(sql, project)
@@ -115,7 +116,7 @@ def _collect_sql(config, run_id, sql, name_filter: str = "") -> list[EvidenceRec
         instances = [i for i in instances if i.get("name") == name_filter]
     for inst in instances:
         try:
-            records += _one_sql_instance(config, run_id, sql, inst)
+            records += _one_sql_instance(config, run_id, sql, inst, project)
         except Exception as exc:  # noqa: BLE001 — one instance failing → UNKNOWN, never drop the run
             name, region = inst.get("name", "?"), inst.get("region", "global")
             records.append(_make(config, run_id, "CP-9", ["FedRAMP-High:CP-9"],
@@ -124,8 +125,8 @@ def _collect_sql(config, run_id, sql, name_filter: str = "") -> list[EvidenceRec
     return records
 
 
-def _one_sql_instance(config, run_id, sql, inst) -> list[EvidenceRecord]:
-    project = config.project
+def _one_sql_instance(config, run_id, sql, inst, project: str | None = None) -> list[EvidenceRecord]:
+    project = project or config.project
     records: list[EvidenceRecord] = []
     name = inst.get("name", "?")
     region = inst.get("region", "global")
@@ -237,8 +238,9 @@ def _snapshot_age_index(compute, project: str):
     return {n: (now - w).total_seconds() / 3600.0 for n, w in newest.items()}, None
 
 
-def _collect_disks(config, run_id, compute, name_filter: str = "") -> list[EvidenceRecord]:
-    project = config.project
+def _collect_disks(config, run_id, compute, name_filter: str = "",
+                   project: str | None = None) -> list[EvidenceRecord]:
+    project = project or config.project
     records: list[EvidenceRecord] = []
     try:
         agg = compute.disks().aggregatedList(project=project).execute().get("items", {})
@@ -343,8 +345,14 @@ def _restore_record(config, run_id, restore_record: dict | None) -> list[Evidenc
 
 def collect(config: Config, run_id: str, *, clients: dict | None = None,
             restore_record: dict | None = None,
-            scope: dict | None = None) -> list[EvidenceRecord]:
-    """Collect Collector-2 backup/restore evidence (read-only).
+            scope: dict | None = None,
+            projects: list[str] | None = None) -> list[EvidenceRecord]:
+    """Collect Collector-2 backup/restore evidence across the fleet (read-only).
+
+    Cloud SQL + Compute disk enrollment is evaluated for EVERY project in `projects`
+    (default `[config.project]`) — the type-driven backup posture per project. The
+    CP-9(2) live-restore record stays a SINGLE host-project record (it reads the GCS
+    restore record for the host instance and must not be multiplied per project).
 
     When `scope` is set (event-driven run), only the matching asset type is
     collected — and nothing for non-backup asset types (e.g. a bucket/sink change,
@@ -357,6 +365,7 @@ def collect(config: Config, run_id: str, *, clients: dict | None = None,
     name_filter = _short_name(scope.get("asset_name")) if scope else ""
     want_sql = scope_type in (None, _SQL)
     want_disk = scope_type in (None, _DISK)
+    fleet = projects or [config.project]
 
     records: list[EvidenceRecord] = []
     try:
@@ -369,11 +378,12 @@ def collect(config: Config, run_id: str, *, clients: dict | None = None,
         if want_sql:
             records += _restore_record(config, run_id, restore_record)
         return records
+    for proj in fleet:
+        if want_sql:
+            records += _collect_sql(config, run_id, cl["sql"], name_filter, project=proj)
+        if want_disk:
+            records += _collect_disks(config, run_id, cl["compute"], name_filter, project=proj)
     if want_sql:
-        records += _collect_sql(config, run_id, cl["sql"], name_filter)
-    if want_disk:
-        records += _collect_disks(config, run_id, cl["compute"], name_filter)
-    if want_sql:
-        # CP-9(2) sampled-restore evidence is a Cloud SQL restore test.
+        # CP-9(2) sampled-restore evidence is a SINGLE host-project Cloud SQL restore test.
         records += _restore_record(config, run_id, restore_record)
     return records

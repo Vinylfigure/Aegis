@@ -31,12 +31,24 @@ class Config:
     # The hourly scheduled run leaves these empty (full-sweep completeness floor).
     scope_asset_type: str = ""
     scope_asset_name: str = ""
+    # Multi-project FLEET boundary. When `boundary_folder` is set, discovery scopes to
+    # that folder (a subtree of the org); otherwise the whole organization. `projects`
+    # is an explicit override of the discovered fleet (comma-separated env), used mostly
+    # for testing — when empty the fleet is derived from discovery.
+    boundary_folder: str = ""
+    projects: list[str] = field(default_factory=list)
 
     def scope(self) -> dict | None:
         """The event scope as a dict, or None for a full-sweep run."""
         if not self.scope_asset_type:
             return None
         return {"asset_type": self.scope_asset_type, "asset_name": self.scope_asset_name}
+
+    def boundary_scope(self) -> str:
+        """CAI scope parent for fleet discovery: a folder subtree, else the whole org."""
+        if self.boundary_folder:
+            return f"folders/{self.boundary_folder}"
+        return f"organizations/{self.org_id}"
 
 
 def load_config(env: dict | None = None) -> Config:
@@ -57,6 +69,9 @@ def load_config(env: dict | None = None) -> Config:
     else:
         regions = []
 
+    projects_raw = src.get("AEGIS_PROJECTS", "")
+    projects = [p.strip() for p in projects_raw.split(",") if p.strip()] if projects_raw else []
+
     return Config(
         project=src.get("AEGIS_PROJECT", ""),
         org_id=src.get("AEGIS_ORG_ID", ""),
@@ -69,4 +84,6 @@ def load_config(env: dict | None = None) -> Config:
         collector_version=src.get("AEGIS_COLLECTOR_VERSION", DEFAULT_COLLECTOR_VERSION),
         scope_asset_type=src.get("AEGIS_SCOPE_ASSET_TYPE", ""),
         scope_asset_name=src.get("AEGIS_SCOPE_ASSET_NAME", ""),
+        boundary_folder=src.get("AEGIS_BOUNDARY_FOLDER", ""),
+        projects=projects,
     )
