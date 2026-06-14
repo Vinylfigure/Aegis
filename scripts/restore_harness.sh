@@ -102,11 +102,22 @@ teardown() {
   local rc=$?
   set +e  # never let teardown itself abort under -e
 
-  # Tear down the temp instance if it was (or may have been) created.
-  echo "[teardown] deleting throwaway instance ${TMP} (best-effort)..." >&2
-  # validate: `gcloud sql instances delete NAME --quiet` is current syntax.
-  gcloud sql instances delete "$TMP" --project "$PROJECT" --quiet >/dev/null 2>&1 \
-    || echo "[teardown] ${TMP} not present or already deleted." >&2
+  # Tear down the temp instance. A still-running operation (e.g. RESTORE_VOLUME) LOCKS the
+  # delete, so retry rather than masking the failure — otherwise a billed instance leaks.
+  echo "[teardown] deleting throwaway instance ${TMP}..." >&2
+  if gcloud sql instances describe "$TMP" --project "$PROJECT" >/dev/null 2>&1; then
+    for _ in 1 2 3 4 5 6 7 8; do
+      gcloud sql instances delete "$TMP" --project "$PROJECT" --quiet >/dev/null 2>&1 && break
+      sleep 20
+    done
+    if gcloud sql instances describe "$TMP" --project "$PROJECT" >/dev/null 2>&1; then
+      echo "[teardown] WARNING: ${TMP} STILL PRESENT — delete manually to stop cost." >&2
+    else
+      echo "[teardown] ${TMP} deleted." >&2
+    fi
+  else
+    echo "[teardown] ${TMP} not present." >&2
+  fi
 
   emit_record
   # Preserve the original exit code so the coordinator sees real failures, but the
@@ -159,17 +170,33 @@ START_EPOCH="$(date +%s)"
 # validate:     --backup-instance=SOURCE    (instance the backup BELONGS to)
 # validate: BACKUP_ID is the positional arg. Older syntax used --backup-id; current
 # validate: gcloud takes it positionally. Confirm before the coordinator runs this.
-gcloud sql backups restore "$BACKUP_ID" \
-  --project="$PROJECT" \
-  --restore-instance="$TMP" \
-  --backup-instance="$SRC_INSTANCE" \
-  --quiet
+# Kick the restore ASYNC and wait on the operation explicitly. Cloud SQL restores
+# routinely exceed gcloud's DEFAULT client-side wait, which aborts with "taking longer
+# than expected" (a FALSE failure) and leaves the temp instance dangling. --async +
+# `operations wait --timeout=SLA` waits the right amount and lets us read the true status.
+OP_ID="$(gcloud sql backups restore "$BACKUP_ID" \
+  --project="$PROJECT" --restore-instance="$TMP" --backup-instance="$SRC_INSTANCE" \
+  --async --quiet --format='value(name)')" || OP_ID=""
+if [ -n "$OP_ID" ]; then
+  gcloud sql operations wait "$OP_ID" --project="$PROJECT" --timeout="$SLA_SECONDS" \
+    >/dev/null 2>&1 || true
+  OP_STATUS="$(gcloud sql operations describe "$OP_ID" --project="$PROJECT" \
+    --format='value(status)' 2>/dev/null || echo UNKNOWN)"
+else
+  OP_STATUS="SUBMIT_FAILED"
+fi
 END_EPOCH="$(date +%s)"
 ELAPSED=$(( END_EPOCH - START_EPOCH ))
 
-# Restore command returned 0 → restore itself succeeded.
-RESTORE_STATUS="success"
-RESTORE_SUCCESS_BOOL="true"
+# The restore succeeded only if the operation actually reached DONE.
+if [ "$OP_STATUS" = "DONE" ]; then
+  RESTORE_STATUS="success"
+  RESTORE_SUCCESS_BOOL="true"
+else
+  echo "[restore] operation did not complete (status=${OP_STATUS}, op=${OP_ID:-none})" >&2
+  RESTORE_STATUS="fail"
+  RESTORE_SUCCESS_BOOL="false"
+fi
 if (( ELAPSED <= SLA_SECONDS )); then
   ELAPSED_WITHIN_SLA="true"
 fi
