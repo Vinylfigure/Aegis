@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from aegis.alerting import alert_transitions, compute_transitions
 from aegis.collectors import audit_logging, backup_restore
 from aegis.config import Config, load_config
-from aegis.discovery import discover
+from aegis.discovery import discover, project_ids
 from aegis.evidence.reconcile import build_run_digest, reconcile, run_state
 from aegis.evidence.store import index_record, write_record
 from aegis.schema import canonical_json
@@ -94,27 +94,37 @@ def run(config: Config | None = None) -> dict:
     else:
         print(f"[aegis] run {run_id} — project={config.project} org={config.org_id}")
 
-    # 1. Discovery + completeness (two-source). A scoped run narrows BOTH sources to
-    #    the changed asset so reconciliation compares like-for-like over the subset.
+    # 1. Discovery + completeness (two-source). Discovery scopes to the FLEET boundary
+    #    (a folder subtree or the whole org). A scoped run narrows BOTH sources to the
+    #    changed asset so reconciliation compares like-for-like over the subset.
+    boundary_scope = config.boundary_scope()
     try:
         if scope:
             resources, second_count = discover(
-                config.org_id,
+                boundary_scope,
                 asset_types=[scope["asset_type"]],
                 asset_name=scope.get("asset_name") or None,
             )
         else:
-            resources, second_count = discover(config.org_id)
+            resources, second_count = discover(boundary_scope)
         cai_count = len(resources)
         boundary = sorted({r.asset_type for r in resources})
     except Exception as exc:  # noqa: BLE001 — discovery failure → 0/UNKNOWN-ish, surfaced
         print(f"[aegis] discovery error: {exc}")
         resources, cai_count, second_count, boundary = [], 0, 0, []
 
-    # 2. Collectors (1: audit logging & retention; 2: backup & restore). Scope, when
+    # The project FLEET: explicit config override, else derived from discovery. The host
+    # project is always included so its org-level singletons + per-project controls run.
+    projects = config.projects or project_ids(resources)
+    if config.project and config.project not in projects:
+        projects = sorted({*projects, config.project})
+    print(f"[aegis] fleet projects={projects}")
+
+    # 2. Collectors (1: audit logging & retention; 2: backup & restore). Per-project
+    #    controls run for every fleet project; org-level singletons once. Scope, when
     #    set, makes each collector emit only the records for the changed asset type.
-    records = audit_logging.collect(config, run_id, scope=scope)
-    records += backup_restore.collect(config, run_id, scope=scope)
+    records = audit_logging.collect(config, run_id, scope=scope, projects=projects)
+    records += backup_restore.collect(config, run_id, scope=scope, projects=projects)
 
     # 3. Write WORM + index BQ
     written, hashes = 0, []
@@ -133,7 +143,17 @@ def run(config: Config | None = None) -> dict:
     # 4. Reconcile + run state + run digest
     unknown_count = sum(1 for r in records if r.assessment == "UNKNOWN")
     unaccounted = abs(cai_count - second_count)
-    recon = reconcile(run_id, cai_count, second_count, boundary)
+
+    # Light per-project completeness: which fleet projects produced ≥1 record. A
+    # boundary project with NO records is surfaced (it is named, never silently dropped).
+    # ReconciliationRecord's frozen schema has no projects field, so this stays a run-
+    # level note (no schema change) — passed to reconcile as named unenrolled findings.
+    covered = {r.resource.project for r in records}
+    uncovered = sorted(p for p in projects if p not in covered)
+    if uncovered:
+        print(f"[aegis] WARNING: fleet projects with no records: {uncovered}")
+    findings = [{"finding": "project_uncovered", "project": p} for p in uncovered]
+    recon = reconcile(run_id, cai_count, second_count, boundary, findings)
     state = run_state(unaccounted, unknown_count)
     if scope:
         # A scoped event run reconciles ONLY the changed subset — it must never be
@@ -168,6 +188,8 @@ def run(config: Config | None = None) -> dict:
         "written": written,
         "state": state,
         "scope": scope,  # None for a full sweep; the changed asset for an event run
+        "projects": len(projects),
+        "projects_covered": len(covered & set(projects)),
         "pass": sum(1 for r in records if r.assessment == "PASS"),
         "fail": sum(1 for r in records if r.assessment == "FAIL"),
         "unknown": unknown_count,
