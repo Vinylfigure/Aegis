@@ -1,0 +1,32 @@
+---
+description: How Aegis collectors call GCP — read-only, paginated, backed-off, never-drop
+globs: ["src/aegis/collectors/**/*.py", "src/aegis/discovery/**/*.py"]
+alwaysApply: false
+---
+
+# GCP collection patterns (PRD §2, §6, §10.10; graded: Reliability + Scalability)
+
+All collection is **read-only and idempotent**. Follow these patterns for every GCP read:
+
+- **Read-only verbs only** — `get`/`list`/`describe`/`aggregatedList`. Never create/update/
+  delete/IAM-mutate from collector or discovery code.
+- **Always paginate** — iterate `nextPageToken` / use the client's paged iterators to
+  exhaustion. A missed page is silent incompleteness; the two-source reconciliation (CAI vs
+  list APIs) exists to catch exactly this.
+- **Bounded concurrency** — process projects in configurable batches (a knob, not unbounded
+  fan-out). The CAI enumeration is one org-scoped call; the per-resource reads are the
+  fan-out that hits quotas at 10× (PRD §10.10).
+- **Exponential backoff + retry** on 429/5xx (jittered, bounded attempts). Under throttling,
+  back off — do not narrow the population to stay under a limit.
+- **Never drop a resource.** A resource still unreadable after retries becomes a record with
+  assessment **UNKNOWN** (alerts, counts against completeness) — never silently omitted.
+  Dropping resources manufactures false completeness.
+- **Map errors to UNKNOWN, not exceptions that abort the run.** Catch per-resource read
+  failures, attach the error to `raw_observation` (e.g. `{"error": ..., "status_code": 403}`),
+  and let the pure verdict function return UNKNOWN. A partial run still finishes and alerts.
+- **Determinism boundary** — collectors do I/O; **verdicts do not**. Keep all PASS/FAIL/UNKNOWN
+  logic in `src/aegis/verdict/engine.py` as pure functions; collectors only gather
+  `raw_observation` and stamp records.
+- **Key by project × region.** A region holding in-scope resources with no record is a run
+  FAIL (PRD §15). Carry both through discovery into every record.
+- **Auth** via the attached service account / Workload Identity — never a key file.

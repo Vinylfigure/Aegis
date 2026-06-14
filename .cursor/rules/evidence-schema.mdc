@@ -1,0 +1,21 @@
+---
+description: Aegis evidence record schema is frozen — version, never break
+globs: ["src/aegis/schema.py", "src/aegis/evidence/**/*.py"]
+alwaysApply: false
+---
+
+# Evidence schema is FROZEN (see AGENTS.md §5; PRD §3, §6, §7)
+
+`src/aegis/schema.py` is the contract at `schema_version 1.0`. Treat it as immutable:
+
+- **Do not change/remove fields silently.** If a field must change, bump `SCHEMA_VERSION`
+  and migrate. Historical records are **never rewritten** when `policy_version` changes —
+  old records stand under their stamped policy.
+- Every record is stamped with a **per-record SHA-256** (`record_hash`, AU-9(3)) over
+  `raw_observation` + `source_endpoint` + `collected_at`; it must **re-perform** exactly
+  (`EvidenceRecord.verify_hash()`).
+- **Primary anti-tamper = locked GCS Bucket Lock** (WORM). The per-record hash gives
+  integrity + re-performance; the run-digest chain is a §7 extension, not a centerpiece.
+- The dashboard **never serves verdicts from BigQuery** — it pulls the actual WORM object
+  and re-verifies the hash on the fly. BQ is a non-authoritative index only.
+- Keep hashing inputs canonical (`canonical_json`: sorted keys, no whitespace).

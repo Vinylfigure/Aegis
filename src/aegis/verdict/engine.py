@@ -1,0 +1,205 @@
+"""Pure verdict functions: ``raw_observation -> (assessment, reason)``.
+
+CONTRACT (PRD §3, §6 — enforced by the `verifier` subagent and the CI/hook tests):
+  * Every verdict is a PURE function of ``raw_observation``. No I/O, no clock,
+    no randomness, no network, no global state. Recomputable at read time
+    (re-performance asserts equality).
+  * UNKNOWN is first-class and NEVER silent: any permission/API error in the
+    observation yields UNKNOWN — never PASS (removing read access must not look
+    like compliance; PRD edge-case 4).
+
+These functions are the canonical implementation of the PRD §3 verdict-example
+table, which doubles as the deterministic test suite (`tests/verdict/`).
+"""
+
+from __future__ import annotations
+
+from typing import Callable
+
+# (assessment, reason)
+Verdict = tuple[str, str]
+
+POLICY_RETENTION_MIN_SECONDS = 365 * 24 * 3600  # ≥365d (exercise canonical, PRD §15)
+_CROSS_REGION_DESTS = {"dual-region", "multi-region", "cross-region"}
+
+
+def _is_error(raw: dict) -> bool:
+    """True when the observation represents a failed/denied read → UNKNOWN."""
+    if not isinstance(raw, dict):
+        return False
+    if raw.get("error"):
+        return True
+    return (raw.get("status_code") or raw.get("http_status")) in (401, 403, 429)
+
+
+def _unknown(raw: dict) -> Verdict:
+    detail = raw.get("error") or raw.get("status_code") or raw.get("http_status")
+    return "UNKNOWN", f"loss of visibility ({detail}) — never PASS"
+
+
+# --- Collector 1: Audit Logging & Retention Integrity ------------------------
+
+
+def au_2(raw: dict) -> Verdict:
+    """AU-2: org/project audit logging enabled, no exemptions."""
+    if _is_error(raw):
+        return _unknown(raw)
+    if not raw.get("auditConfigs_present"):
+        return "FAIL", "required audit config absent"
+    exempted = raw.get("exemptedMembers", [])
+    if exempted:
+        return "FAIL", f"exempted member breaks coverage: {exempted}"
+    return "PASS", "required config, no exemptions"
+
+
+def au_11(raw: dict) -> Verdict:
+    """AU-11: log retention ≥365d AND immutable (retention lock)."""
+    if _is_error(raw):
+        return _unknown(raw)
+    seconds = raw.get("retention_seconds", 0)
+    locked = raw.get("retention_locked", raw.get("locked", False))
+    meets_duration = seconds >= POLICY_RETENTION_MIN_SECONDS
+    if meets_duration and locked:
+        return "PASS", "≥365d and locked"
+    if meets_duration and not locked:
+        return "FAIL", "unlocked ≠ immutable"
+    days = seconds // 86400
+    if not meets_duration and not locked:
+        return "FAIL", f"retention {days}d < 365d policy AND retention policy not locked"
+    return "FAIL", f"retention {days}d < 365d policy"
+
+
+def sc_28_1(raw: dict) -> Verdict:
+    """SC-28(1): encryption at rest meets org param (FIPS; CMEK if required)."""
+    if _is_error(raw):
+        return _unknown(raw)
+    kms = raw.get("kms", "none")
+    required_cmek = raw.get("required_cmek", False)
+    if kms == "none":
+        return "FAIL", "required CMEK absent" if required_cmek else "no encryption key configured"
+    if required_cmek and kms != "customer-managed":
+        return "FAIL", "required CMEK absent (key is not customer-managed)"
+    if raw.get("fips_validated", False):
+        return "PASS", "FIPS-validated per org param (CMEK not required)"
+    return "FAIL", "encryption key not FIPS-validated"
+
+
+def au_9_3(raw: dict) -> Verdict:
+    """AU-9(3): integrity of audit info — per-record hash re-verify + bucket lock."""
+    if _is_error(raw):
+        return _unknown(raw)
+    matches = raw.get("recomputed_hash") == raw.get("stored_hash")
+    locked = raw.get("bucket_locked", False)
+    if matches and locked:
+        return "PASS", "integrity of audit info intact (crypto-integrity mechanism)"
+    if not matches:
+        return "FAIL", "hash mismatch — record altered"
+    return "FAIL", "bucket not locked — immutability not enforced"
+
+
+def log_export(raw: dict) -> Verdict:
+    """AU-6 / sink: all children routed to the central sink, no silent exclusion."""
+    if _is_error(raw):
+        return _unknown(raw)
+    if not raw.get("include_children"):
+        return "FAIL", "include_children false — child projects not routed"
+    exclusions = raw.get("exclusions", [])
+    if exclusions:
+        return "FAIL", f"unexpected exclusion filter: {exclusions}"
+    return "PASS", "routes all children, no silent exclusion"
+
+
+# --- Collector 2: Backup & Restore Validation --------------------------------
+
+
+def cp_9(raw: dict) -> Verdict:
+    """CP-9: ≥3 copies / ≥1 online OR the equivalent-alternative posture."""
+    if _is_error(raw):
+        return _unknown(raw)
+    copies = raw.get("retained_copies", 0)
+    online = raw.get("online", 0)
+    if copies >= 3 and online >= 1 and raw.get("schedule"):
+        return "PASS", "≥3 copies, ≥1 online, cadence met"
+    dest = raw.get("dest", "")
+    cross_region = dest in _CROSS_REGION_DESTS
+    if raw.get("automated") and raw.get("pitr") and cross_region:
+        return "PASS", "equivalent-alternative posture (PITR + cross/dual-region)"
+    return "FAIL", "neither ≥3 copies nor equivalent-alternative"
+
+
+def cp_9_freshness(raw: dict) -> Verdict:
+    """CP-9 freshness: PITR-aware recovery-point currency vs RPO."""
+    if _is_error(raw):
+        return _unknown(raw)
+    if raw.get("pitr") and raw.get("binlog_current"):
+        return "PASS", "PITR recovery-point current despite full-backup age"
+    age = raw.get("last_backup_age_h", float("inf"))
+    rpo = raw.get("rpo_h", 0)
+    if age <= rpo:
+        return "PASS", f"last backup {age}h within RPO {rpo}h"
+    return "FAIL", f"stale beyond RPO ({age}h > {rpo}h), no current recovery point"
+
+
+def cp_9_2_restore(raw: dict) -> Verdict:
+    """CP-9(2): sampled test restore + integrity invariant within SLA."""
+    if _is_error(raw):
+        return _unknown(raw)
+    ok = raw.get("restore") == "success" or raw.get("restore_success")
+    match = raw.get("row_count_match")
+    within_sla = raw.get("elapsed_within_sla", raw.get("elapsed_lt_sla"))
+    if ok and match and within_sla:
+        return "PASS", "sampled restore + integrity invariant"
+    if not ok:
+        return "FAIL", "restore did not succeed"
+    if not match:
+        return "FAIL", "restore integrity invariant failed (row-count mismatch)"
+    return "FAIL", "restore exceeded SLA"
+
+
+# --- Section 3: Completeness & Accuracy (the IPE differentiator) --------------
+
+
+def completeness(raw: dict) -> Verdict:
+    """Two-source reconciliation: CAI vs list-API population (run-level)."""
+    if _is_error(raw):
+        return _unknown(raw)
+    cai = raw.get("cai", 0)
+    list_api = raw.get("list_api", 0)
+    if cai == list_api:
+        return "PASS", "sources agree — completeness demonstrated"
+    return "FAIL", f"source disagreement — {abs(cai - list_api)} unaccounted (run FAIL)"
+
+
+def enrollment(raw: dict) -> Verdict:
+    """Backup-eligible resource with no backup → high-visibility FINDING (not run-FAIL)."""
+    if _is_error(raw):
+        return _unknown(raw)
+    if raw.get("backup_config") in (None, "none"):
+        return "FINDING", "backup-eligible, no backup → unenrolled"
+    return "PASS", "enrolled with compliant backup"
+
+
+# Dispatch registry. Some controls have multiple aspects (CP-9 posture vs
+# freshness vs restore) keyed distinctly so a collector can request the right fn.
+VERDICTS: dict[str, Callable[[dict], Verdict]] = {
+    "AU-2": au_2,
+    "AU-11": au_11,
+    "SC-28(1)": sc_28_1,
+    "AU-9(3)": au_9_3,
+    "AU-6": log_export,
+    "sink": log_export,
+    "CP-9": cp_9,
+    "CP-9:freshness": cp_9_freshness,
+    "CP-9(2)": cp_9_2_restore,
+    "completeness": completeness,
+    "enrollment": enrollment,
+}
+
+
+def verdict_for(key: str, raw: dict) -> Verdict:
+    """Look up and apply the pure verdict function for a control/aspect key."""
+    try:
+        fn = VERDICTS[key]
+    except KeyError as exc:  # pragma: no cover - defensive
+        raise KeyError(f"no verdict function registered for {key!r}") from exc
+    return fn(raw)

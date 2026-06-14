@@ -1,0 +1,38 @@
+[project]
+name = "aegis"
+version = "0.1.0"
+description = "Automated GCP compliance-evidence platform (FedRAMP High + SOC 2). Deterministic Python runtime; zero LLM in the verdict path."
+requires-python = ">=3.11"
+dependencies = [
+    # GCP client libraries — read-only collection at runtime
+    "google-cloud-asset>=3.20",
+    "google-cloud-logging>=3.9",
+    "google-cloud-storage>=2.16",
+    "google-cloud-bigquery>=3.20",
+    "google-cloud-monitoring>=2.21",
+    "google-api-python-client>=2.130",  # sqladmin / compute discovery APIs
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.5",
+]
+dashboard = [
+    "streamlit>=1.36",  # read-only auditor dashboard — deploys to Cloud Run (PRD §8)
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]

@@ -1,0 +1,23 @@
+# --- Secrets: NEVER commit (PRD §9 — no long-lived keys anywhere) ---
+*-key.json
+*_key.json
+*service-account*.json
+application_default_credentials.json
+.env
+.env.*
+!.env.example
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# --- Local / OS ---
+.DS_Store
+files.zip
