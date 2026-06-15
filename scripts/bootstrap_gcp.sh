@@ -24,6 +24,9 @@ ADMIN_EMAIL="${ADMIN_SA}@${PROJECT}.iam.gserviceaccount.com"
 DASHBOARD_EMAIL="${DASHBOARD_SA}@${PROJECT}.iam.gserviceaccount.com"
 
 echo "[1/5] Enabling required APIs (idempotent)..."
+# Resilient: if the invoking account lacks serviceusage (or the APIs are already enabled),
+# don't abort under `set -e` — the IAM grants below (which need projects.setIamPolicy) must
+# still run. Re-run under a project-admin account if APIs actually need enabling.
 gcloud services enable \
   cloudasset.googleapis.com \
   run.googleapis.com \
@@ -31,17 +34,21 @@ gcloud services enable \
   pubsub.googleapis.com \
   sqladmin.googleapis.com \
   compute.googleapis.com \
-  --project "$PROJECT"
+  cloudresourcemanager.googleapis.com \
+  logging.googleapis.com \
+  --project "$PROJECT" || echo "  ! skip API enable (already enabled or no serviceusage perm)"
 
 echo "[2/5] Evidence bucket (versioned + 365d retention, UNLOCKED)..."
 # ⚠️ Bucket Lock is ONE-WAY. This script never locks. The *locked* immutability
 # demo runs on a throwaway short-retention bucket created live (PRD edge-case 2).
+# Resilient (|| true) so a partial-privilege admin still reaches the IAM grants below; the
+# bucket already exists in the live project, so create is a no-op there.
 if ! gcloud storage buckets describe "gs://${BUCKET}" --project "$PROJECT" >/dev/null 2>&1; then
   gcloud storage buckets create "gs://${BUCKET}" \
     --project "$PROJECT" --location "$REGION" \
-    --uniform-bucket-level-access --public-access-prevention
+    --uniform-bucket-level-access --public-access-prevention || echo "  ! skip bucket create"
 fi
-gcloud storage buckets update "gs://${BUCKET}" --versioning --project "$PROJECT"
+gcloud storage buckets update "gs://${BUCKET}" --versioning --project "$PROJECT" || true
 gcloud storage buckets update "gs://${BUCKET}" --retention-period=365d --project "$PROJECT" || true
 
 echo "[3/5] BigQuery index dataset + evidence table (non-authoritative)..."
@@ -83,12 +90,14 @@ gcloud storage buckets add-iam-policy-binding "gs://${BUCKET}" \
   --member "serviceAccount:${ADMIN_EMAIL}" --role roles/storage.admin \
   --project "$PROJECT" >/dev/null
 
-echo "      dashboard → READ-ONLY: BQ navigation (query) + GCS evidence read + audit-log viewer"
-# logging.viewer lets the dashboard read Admin Activity logs (who changed a resource, when)
-# for the audit-trail drill-down — read-only; never private/Data Access logs.
-for ROLE in roles/bigquery.dataViewer roles/bigquery.jobUser roles/logging.viewer; do
+echo "      dashboard → READ-ONLY: BQ nav + GCS evidence + audit-log viewer + project metadata"
+# logging.viewer → read Admin Activity logs (who changed a resource, when) for the audit trail.
+# resourcemanager.viewer → resolve a project number to its display name. Both read-only.
+for ROLE in roles/bigquery.dataViewer roles/bigquery.jobUser roles/logging.viewer \
+            roles/resourcemanager.viewer; do
   gcloud projects add-iam-policy-binding "$PROJECT" \
-    --member "serviceAccount:${DASHBOARD_EMAIL}" --role "$ROLE" --condition=None >/dev/null
+    --member "serviceAccount:${DASHBOARD_EMAIL}" --role "$ROLE" --condition=None >/dev/null || \
+    echo "  ! WARN: could not grant ${ROLE} to dashboard SA (needs projects.setIamPolicy / admin)"
 done
 # Least-privilege custom role: the dashboard reads evidence OBJECTS (objects.get) and the
 # bucket WORM posture (buckets.get for retention/lock) — NOT objects.list/create/delete.

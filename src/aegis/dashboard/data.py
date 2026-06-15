@@ -162,6 +162,60 @@ def partition_osi(rows: list[dict]) -> dict[str, list[dict]]:
     return by_control
 
 
+# Evidence older than this (latest run) is "stale" — out-of-scope leftovers from prior runs.
+FRESHNESS_WINDOW_SECONDS = 6 * 3600
+
+# raw_observation keys that are internal/noise — excluded from the before/after diff.
+_DIFF_SKIP = {"error", "detail", "sampled_object", "recomputed_hash", "stored_hash"}
+
+
+def latest_collected(records: list[dict]) -> str:
+    """The freshest collected_at across records — the reference point for staleness."""
+    return max((r.get("collected_at", "") for r in records), default="")
+
+
+def is_stale(collected_at: str, reference: str | datetime,
+             window: float = FRESHNESS_WINDOW_SECONDS) -> bool:
+    """True if a record is older than `reference` by more than the window (pure).
+
+    `reference` is the freshest record's collected_at (NOT wall-clock) — so a record is
+    stale only when it was NOT refreshed in the recent run(s) (an out-of-scope leftover),
+    regardless of how long ago the last collection ran.
+    """
+    try:
+        ts = datetime.fromisoformat(collected_at.replace("Z", "+00:00"))
+        ref = reference if isinstance(reference, datetime) else \
+            datetime.fromisoformat(str(reference).replace("Z", "+00:00"))
+        return (ref - ts).total_seconds() > window
+    except (ValueError, AttributeError):
+        return False  # unparseable → don't hide it
+
+
+def config_diff(prev_raw: dict, curr_raw: dict) -> list[tuple[str, str, str]]:
+    """Human-readable (label, old, new) for fields that changed between two observations.
+
+    Uses catalog.FIELD_LABELS for names/formatting; skips internal keys. The basis for the
+    'previous value → new value' an auditor needs. Empty list = no material change.
+    """
+    if not isinstance(prev_raw, dict) or not isinstance(curr_raw, dict):
+        return []
+    out: list[tuple[str, str, str]] = []
+    keys = [k for k in (set(prev_raw) | set(curr_raw)) if k not in _DIFF_SKIP
+            and not k.startswith("_")]
+    for key in keys:
+        old, new = prev_raw.get(key), curr_raw.get(key)
+        if old == new:
+            continue
+        label, fmt = catalog.FIELD_LABELS.get(key, (key, str))
+        try:
+            o = fmt(old) if old is not None else "—"
+            n = fmt(new) if new is not None else "—"
+        except Exception:  # noqa: BLE001
+            o, n = str(old), str(new)
+        out.append((label, o, n))
+    return sorted(out)
+
+
 # --- BigQuery navigation reads (NAVIGATION ONLY) -----------------------------
 
 
@@ -175,6 +229,35 @@ def _bq(config: Config, bq=None):
 
 def _evidence_table(config: Config) -> str:
     return f"`{config.project}.{config.dataset}.evidence`"
+
+
+_HAS_RT: dict[str, bool] = {}
+
+
+def _has_resource_type(config: Config, bq=None) -> bool:
+    """Whether the evidence table has a resource_type column (memoized per process).
+
+    The column is added by bootstrap_gcp.sh; if that hasn't run on the live table yet, the
+    dashboard degrades gracefully (type comes from the WORM object on drill-down) instead of
+    erroring on SELECT.
+    """
+    key = f"{config.project}.{config.dataset}"
+    if key not in _HAS_RT:
+        try:
+            client = _bq(config, bq)
+            sql = (f"SELECT 1 FROM `{config.project}.{config.dataset}.INFORMATION_SCHEMA.COLUMNS` "
+                   f"WHERE table_name='evidence' AND column_name='resource_type' LIMIT 1")
+            _HAS_RT[key] = any(True for _ in client.query(sql))
+        except Exception:  # noqa: BLE001 — assume absent on any error
+            _HAS_RT[key] = False
+    return _HAS_RT[key]
+
+
+def _rt_expr(config: Config, bq=None, *, prefix: str = "") -> str:
+    """SELECT expression for resource_type that works whether or not the column exists."""
+    if _has_resource_type(config, bq):
+        return f"{prefix}resource_type"
+    return "'' AS resource_type"
 
 
 def latest_assessments(config: Config, *, bq=None) -> list[dict]:
@@ -206,6 +289,7 @@ def latest_records(config: Config, *, bq=None) -> list[dict]:
     """
     client = _bq(config, bq)
     table = _evidence_table(config)
+    rt = _rt_expr(config, bq, prefix="e.")
     sql = f"""
         WITH latest AS (
           SELECT control_id, project, region, resource_id, MAX(run_id) AS run_id
@@ -213,7 +297,7 @@ def latest_records(config: Config, *, bq=None) -> list[dict]:
           GROUP BY control_id, project, region, resource_id
         )
         SELECT e.run_id, e.control_id, e.project, e.region, e.resource_id,
-               e.assessment, e.collected_at, e.record_hash
+               {rt}, e.assessment, e.collected_at, e.record_hash
         FROM {table} e
         JOIN latest l
           ON e.control_id = l.control_id AND e.project = l.project
@@ -221,6 +305,61 @@ def latest_records(config: Config, *, bq=None) -> list[dict]:
          AND e.run_id = l.run_id
     """
     return [dict(r) for r in client.query(sql)]
+
+
+def record_history(config: Config, *, control_id: str, project: str, region: str,
+                   resource_id: str, n: int = 2, bq=None) -> list[dict]:
+    """The n most recent records for one resource-check (newest first) — for before/after.
+
+    rn=1 is current; rn=2 is the prior state. A config change yields a new record_hash, so
+    the prior record's raw_observation (fetched via object_key) is the 'previous value'.
+    """
+    from google.cloud import bigquery  # lazy: ScalarQueryParameter
+
+    client = _bq(config, bq)
+    rt = _rt_expr(config, bq)
+    sql = f"""
+        SELECT run_id, control_id, project, region, resource_id, {rt},
+               assessment, collected_at, record_hash FROM (
+          SELECT *, ROW_NUMBER() OVER (
+                   PARTITION BY control_id, project, region, resource_id ORDER BY run_id DESC
+                 ) AS rn
+          FROM {_evidence_table(config)}
+          WHERE control_id=@c AND project=@p AND region=@rg AND resource_id=@rid
+        )
+        WHERE rn <= {int(n)} ORDER BY run_id DESC
+    """
+    params = [
+        bigquery.ScalarQueryParameter("c", "STRING", control_id),
+        bigquery.ScalarQueryParameter("p", "STRING", project),
+        bigquery.ScalarQueryParameter("rg", "STRING", region),
+        bigquery.ScalarQueryParameter("rid", "STRING", resource_id),
+    ]
+    job = client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params))
+    return [dict(r) for r in job]
+
+
+def previous_run_configs(config: Config, *, control_id: str, project: str, region: str,
+                         resource_id: str, bq=None, client=None) -> dict[str, dict]:
+    """The PRIOR run's raw_observation per source_endpoint for a resource.
+
+    Returns {source_endpoint: raw_observation} from the most recent run strictly before
+    the latest — so each current aspect can be diffed against the same aspect's previous
+    value (matched by source_endpoint, since several aspects share a control_id). Empty
+    when there's no prior run.
+    """
+    rows = record_history(config, control_id=control_id, project=project, region=region,
+                          resource_id=resource_id, n=40, bq=bq)
+    runs = sorted({r["run_id"] for r in rows}, reverse=True)
+    if len(runs) < 2:
+        return {}
+    prior_rows = [r for r in rows if r["run_id"] == runs[1]]
+    out: dict[str, dict] = {}
+    for f in fetch_records_for(config, prior_rows, client=client):
+        rec = f["verify"]["record"]
+        if rec is not None:
+            out[rec.source_endpoint] = rec.raw_observation
+    return out
 
 
 def compliance_duration(config: Config, *, bq=None) -> dict[str, str]:
@@ -301,6 +440,27 @@ def audit_events(config: Config, *, project: str, region: str, resource_id: str,
         return {"events": [], "filter": log_filter, "error": f"{type(exc).__name__}: {exc}"}
 
 
+def project_display(project: str, *, client=None) -> str:
+    """Resolve a project id/number to its display name via Resource Manager (read-only).
+
+    Numeric ids (project numbers from older CAI enumerations) become a human name. Degrades
+    to the raw id on any error. Needs roles/resourcemanager.viewer on the dashboard SA.
+    """
+    if not project:
+        return project
+    try:
+        if client is None:
+            from googleapiclient import discovery  # lazy
+
+            client = discovery.build("cloudresourcemanager", "v1", cache_discovery=False)
+        info = client.projects().get(projectId=project).execute()
+        name = info.get("name") or project
+        pid = info.get("projectId") or project
+        return f"{name} ({pid})" if name != pid else pid
+    except Exception:  # noqa: BLE001 — best-effort label; never break the view
+        return project
+
+
 def first_seen(config: Config, *, bq=None) -> dict[str, dict]:
     """Earliest run/timestamp each resource-record key was observed — for the
     auto-capture / discovery view (a resource first seen in the latest run is newly
@@ -350,20 +510,23 @@ def runs_index(config: Config, *, bq=None) -> list[dict]:
     return [dict(r) for r in client.query(sql)]
 
 
+def _sample_cols(rt_expr: str) -> str:
+    return (f"run_id, control_id, project, region, {rt_expr}, resource_id, "
+            "collected_at, record_hash")
+
+
 def sample_sql_text(
-    config: Config, *, control_id=None, project=None, run_id=None,
-    start=None, end=None, limit=50, order="random",
+    config: Config, *, control_id=None, project=None, run_id=None, resource_type=None,
+    assessment=None, start=None, end=None, limit=50, order="random",
 ) -> str:
     """The exact SQL the sampling query runs, params inlined — shown to the auditor
     and used to build the BigQuery console deep-link (transparency, re-performability).
     """
     conds = []
-    if control_id:
-        conds.append(f"control_id = '{control_id}'")
-    if project:
-        conds.append(f"project = '{project}'")
-    if run_id:
-        conds.append(f"run_id = '{run_id}'")
+    for col, val in (("control_id", control_id), ("project", project), ("run_id", run_id),
+                     ("resource_type", resource_type), ("assessment", assessment)):
+        if val:
+            conds.append(f"{col} = '{val}'")
     if start:
         conds.append(f"collected_at >= '{start}'")
     if end:
@@ -371,7 +534,7 @@ def sample_sql_text(
     where = ("WHERE " + " AND ".join(conds)) if conds else ""
     order_by = "RAND()" if order == "random" else "collected_at DESC"
     return (
-        "SELECT run_id, control_id, project, region, resource_id, collected_at, record_hash\n"
+        f"SELECT {_sample_cols('resource_type')}\n"
         f"FROM {_evidence_table(config)}\n"
         f"{where}\nORDER BY {order_by}\nLIMIT {int(limit)}"
     )
@@ -379,7 +542,8 @@ def sample_sql_text(
 
 def sample_candidates(
     config: Config, *, control_id: str | None = None, project: str | None = None,
-    run_id: str | None = None, start: str | None = None, end: str | None = None,
+    run_id: str | None = None, resource_type: str | None = None,
+    assessment: str | None = None, start: str | None = None, end: str | None = None,
     limit: int = 50, order: str = "random", bq=None,
 ) -> list[dict]:
     """Filtered navigation rows for sampling — NO verdict column is surfaced here.
@@ -391,7 +555,8 @@ def sample_candidates(
 
     client = _bq(config, bq)
     conds, params = [], []
-    for col, val in (("control_id", control_id), ("project", project), ("run_id", run_id)):
+    for col, val in (("control_id", control_id), ("project", project), ("run_id", run_id),
+                     ("resource_type", resource_type), ("assessment", assessment)):
         if val:
             conds.append(f"{col} = @{col}")
             params.append(bigquery.ScalarQueryParameter(col, "STRING", val))
@@ -404,7 +569,7 @@ def sample_candidates(
     where = ("WHERE " + " AND ".join(conds)) if conds else ""
     order_by = "RAND()" if order == "random" else "collected_at DESC"
     sql = f"""
-        SELECT run_id, control_id, project, region, resource_id, collected_at, record_hash
+        SELECT {_sample_cols(_rt_expr(config, bq))}
         FROM {_evidence_table(config)}
         {where}
         ORDER BY {order_by}
