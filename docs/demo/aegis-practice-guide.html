@@ -318,9 +318,9 @@ function logsUrl(query, project){ return `https://console.cloud.google.com/logs/
 const CONTROLS=[
  { id:'cp9_backups', control:'CP-9', kind:'fail', arrow:'PASS → FAIL',
    name:'Disable Cloud SQL automated backups',
-   plain:'Turns off automated backups on the demo Cloud SQL instance, so the backup posture no longer satisfies CP-9.',
+   plain:'Turns off automated backups on the demo Cloud SQL instance, so the backup posture no longer satisfies CP-9. (Two patches: gcloud refuses the PITR flag in the same patch as --no-backup, and refuses --no-backup while PITR is on.)',
    target:'aegis-sql-demo (host aegis-8472)',
-   raw:'gcloud sql instances patch aegis-sql-demo --project aegis-8472 --no-backup --quiet',
+   raw:'# apply (two patches): gcloud sql instances patch aegis-sql-demo --project aegis-8472 --no-enable-point-in-time-recovery --quiet  ;  then  --no-backup --quiet\\n# revert: gcloud sql instances patch aegis-sql-demo --project aegis-8472 --backup-start-time=03:00 --quiet  ;  then  --enable-point-in-time-recovery --quiet',
    consoles:[{label:'Cloud SQL → aegis-sql-demo → Backups', url:'https://console.cloud.google.com/sql/instances/aegis-sql-demo/backups?project=aegis-8472'}],
    verify:"gcloud sql instances describe aegis-sql-demo --project aegis-8472 --format='value(settings.backupConfiguration.enabled)'",
    chat:'CP-9 | aegis-sql-demo: PASS → FAIL' },
