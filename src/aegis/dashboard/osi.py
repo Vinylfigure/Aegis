@@ -37,8 +37,10 @@ def _rows(records: list[dict], first_seen: dict[str, dict]) -> list[dict]:
 def render(config: Config, records: list[dict], first_seen: dict[str, dict],
            run_recon: dict | None) -> None:
     st.subheader("Operational System Inventory")
-    st.caption("Every in-scope resource-check across both evidence collectors. Filter, sort, "
-               "and export the population an auditor would sample from.")
+    st.caption("Every in-scope resource-check across both evidence collectors — the population an "
+               "auditor samples from. Filter, sort, export. For per-resource configuration, the "
+               "audit trail (who/when), and time-out-of-compliance, inspect the control on the "
+               "Executive health view.")
     if not records:
         st.info("No evidence indexed yet.")
         return

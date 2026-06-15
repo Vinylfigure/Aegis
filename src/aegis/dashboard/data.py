@@ -223,6 +223,84 @@ def latest_records(config: Config, *, bq=None) -> list[dict]:
     return [dict(r) for r in client.query(sql)]
 
 
+def compliance_duration(config: Config, *, bq=None) -> dict[str, str]:
+    """For each currently non-PASS resource-check, the START (collected_at) of its current
+    non-PASS streak — so the UI can show how long it has been out of compliance.
+
+    Keyed 'control_id|project|region|resource_id' → streak_start ISO timestamp. Resources
+    whose latest verdict is PASS are absent. One window query over the full history.
+    """
+    client = _bq(config, bq)
+    table = _evidence_table(config)
+    sql = f"""
+        WITH ranked AS (
+          SELECT control_id, project, region, resource_id, run_id, collected_at, assessment,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY control_id, project, region, resource_id ORDER BY run_id DESC
+                 ) AS rn
+          FROM {table}
+        ),
+        latest AS (SELECT * FROM ranked WHERE rn = 1 AND assessment != 'PASS'),
+        last_pass AS (
+          SELECT control_id, project, region, resource_id, MAX(run_id) AS last_pass_run
+          FROM ranked WHERE assessment = 'PASS'
+          GROUP BY control_id, project, region, resource_id
+        )
+        SELECT l.control_id, l.project, l.region, l.resource_id,
+               MIN(r.collected_at) AS streak_start
+        FROM latest l
+        JOIN ranked r USING (control_id, project, region, resource_id)
+        LEFT JOIN last_pass p USING (control_id, project, region, resource_id)
+        WHERE r.assessment != 'PASS'
+          AND (p.last_pass_run IS NULL OR r.run_id > p.last_pass_run)
+        GROUP BY l.control_id, l.project, l.region, l.resource_id
+    """
+    out: dict[str, str] = {}
+    for r in client.query(sql):
+        out[f"{r['control_id']}|{r['project']}|{r['region']}|{r['resource_id']}"] = r["streak_start"]
+    return out
+
+
+def logs_explorer_link(project: str, log_filter: str) -> str:
+    """Cloud Logging 'Logs Explorer' deep-link pre-filtered to a resource's audit entries."""
+    import urllib.parse
+
+    return (f"https://console.cloud.google.com/logs/query;"
+            f"query={urllib.parse.quote(log_filter)}?project={project}")
+
+
+def audit_events(config: Config, *, project: str, region: str, resource_id: str,
+                 resource_type: str, limit: int = 5, client=None) -> dict:
+    """Recent CHANGE events (who/when/method) for a resource from Cloud Audit Admin
+    Activity logs. Returns {events:[{principal,method,timestamp}], filter, error}.
+
+    Read-only (the dashboard SA needs roles/logging.viewer). Any failure degrades to an
+    error string so the UI shows 'audit trail unavailable' rather than breaking.
+    """
+    log_filter = catalog.audit_log_filter(project, region, resource_id, resource_type)
+    try:
+        if client is None:
+            from google.cloud import logging_v2  # lazy
+
+            client = logging_v2.Client(project=project)
+        entries = client.list_entries(
+            filter_=log_filter, order_by="timestamp desc", max_results=limit,
+            resource_names=[f"projects/{project}"],
+        )
+        events = []
+        for e in entries:
+            rep = e.to_api_repr()
+            pp = rep.get("protoPayload", {})
+            events.append({
+                "principal": pp.get("authenticationInfo", {}).get("principalEmail", "—"),
+                "method": pp.get("methodName", rep.get("logName", "")),
+                "timestamp": rep.get("timestamp", ""),
+            })
+        return {"events": events, "filter": log_filter, "error": None}
+    except Exception as exc:  # noqa: BLE001 — audit-log read is best-effort enrichment
+        return {"events": [], "filter": log_filter, "error": f"{type(exc).__name__}: {exc}"}
+
+
 def first_seen(config: Config, *, bq=None) -> dict[str, dict]:
     """Earliest run/timestamp each resource-record key was observed — for the
     auto-capture / discovery view (a resource first seen in the latest run is newly
