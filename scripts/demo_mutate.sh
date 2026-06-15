@@ -121,19 +121,25 @@ esac
 # cp9_backups — Cloud SQL automated backups OFF (CP-9 PASS -> FAIL).
 # ---------------------------------------------------------------------------
 do_cp9_backups() {
+  # TWO sequential patches each — gcloud refuses --[no-]enable-point-in-time-recovery in
+  # the SAME patch as --no-backup, and refuses --no-backup while PITR is on; and there is
+  # NO --backup flag (re-enable backups via --backup-start-time). So:
+  #   apply : disable PITR first, THEN --no-backup.
+  #   revert: re-enable backups (--backup-start-time) first, THEN re-enable PITR.
   if [[ "$ACTION" == "apply" ]]; then
-    echo "[cp9_backups] apply: disabling automated backups on ${FLEET_SQL}..."
-    # validate: --no-backup disables automated backups (Playbook §2). PITR must be
-    # disabled in the SAME patch — GCP rejects backups-off while PITR stays on
-    # ("Point in time recovery must be disabled when backup is disabled").
+    echo "[cp9_backups] apply: disabling PITR, then automated backups on ${FLEET_SQL}..."
     gcloud sql instances patch "$FLEET_SQL" --project "$FLEET_SQL_PROJECT" \
-      --no-backup --no-enable-point-in-time-recovery --quiet
+      --no-enable-point-in-time-recovery --quiet
+    gcloud sql instances patch "$FLEET_SQL" --project "$FLEET_SQL_PROJECT" \
+      --no-backup --quiet
   else
-    echo "[cp9_backups] revert: re-enabling automated backups + PITR on ${FLEET_SQL}..."
-    # validate: --backup + --backup-start-time re-enables automated backups; PITR was
-    # ON pre-demo, so revert restores backups AND PITR together (mirrors apply).
+    echo "[cp9_backups] revert: re-enabling automated backups, then PITR on ${FLEET_SQL}..."
+    # --backup-start-time re-enables daily automated backups (location persists); PITR was
+    # ON pre-demo, so re-enable it once backups are back on.
     gcloud sql instances patch "$FLEET_SQL" --project "$FLEET_SQL_PROJECT" \
-      --backup --backup-start-time=03:00 --enable-point-in-time-recovery --quiet
+      --backup-start-time=03:00 --quiet
+    gcloud sql instances patch "$FLEET_SQL" --project "$FLEET_SQL_PROJECT" \
+      --enable-point-in-time-recovery --quiet
   fi
 }
 
