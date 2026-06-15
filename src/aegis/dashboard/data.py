@@ -16,8 +16,11 @@ from __future__ import annotations
 from datetime import datetime
 
 from aegis.config import Config
+from aegis.dashboard import catalog
 from aegis.evidence.store import object_path
 from aegis.schema import EvidenceRecord, Resource
+
+BQ_CONSOLE = "https://console.cloud.google.com/bigquery"
 
 # Coverage-Matrix responsibility split for the OSI view. Inherited = satisfied by
 # the GCP-managed substrate (the entity selects/enables but does not operate it,
@@ -105,6 +108,48 @@ def open_exceptions(rows: list[dict]) -> int:
     return sum(1 for r in rows if r.get("assessment") in _ALERTING)
 
 
+def kpi_summary(rows: list[dict]) -> dict:
+    """Executive roll-up over a record set: counts by state + compliance %.
+
+    Compliance % = PASS / (records that carry a meaningful verdict). FINDING
+    (unenrolled-but-eligible) counts against compliance; out-of-scope is already
+    PASS in the data, so this is an honest ratio.
+    """
+    by = {"PASS": 0, "FAIL": 0, "UNKNOWN": 0, "FINDING": 0}
+    for r in rows:
+        by[r.get("assessment", "UNKNOWN")] = by.get(r.get("assessment", "UNKNOWN"), 0) + 1
+    total = sum(by.values())
+    pct = round(100 * by["PASS"] / total) if total else 0
+    return {"counts": by, "total": total, "compliance_pct": pct}
+
+
+def group_controls_by_domain(control_ids: list[str]) -> dict[str, list[str]]:
+    """Group control_ids by their catalog domain (the two evidence collectors)."""
+    groups: dict[str, list[str]] = {}
+    for cid in sorted(set(control_ids)):
+        groups.setdefault(catalog.control_meta(cid).domain or "Other", []).append(cid)
+    return groups
+
+
+def filter_by_framework(control_ids: list[str], framework: str) -> list[str]:
+    """Control_ids referenced by a framework family ('FedRAMP-High' | 'SOC 2')."""
+    return [c for c in control_ids if framework in catalog.frameworks_for(c)]
+
+
+def coverage_matrix(rows: list[dict]) -> dict:
+    """Projects × regions coverage from a record set (pure).
+
+    Returns {projects, regions, cells:{(project,region):count}} — the visual answer
+    to 'did we miss a project/region?'.
+    """
+    projects = sorted({r["project"] for r in rows})
+    regions = sorted({r["region"] for r in rows})
+    cells: dict[tuple[str, str], int] = {}
+    for r in rows:
+        cells[(r["project"], r["region"])] = cells.get((r["project"], r["region"]), 0) + 1
+    return {"projects": projects, "regions": regions, "cells": cells}
+
+
 def partition_osi(rows: list[dict]) -> dict[str, list[dict]]:
     """Per-control inventory split into entity-responsible vs inherited-from-GCP."""
     by_control: dict[str, dict[str, list[dict]]] = {}
@@ -151,6 +196,52 @@ def latest_assessments(config: Config, *, bq=None) -> list[dict]:
     return [dict(r) for r in client.query(sql)]
 
 
+def latest_records(config: Config, *, bq=None) -> list[dict]:
+    """EVERY evidence record at each (control_id, project, region, resource_id)'s
+    latest run — NOT collapsed to one per resource.
+
+    Several aspects share a control_id (e.g. CP-9 enrollment / posture / freshness /
+    retention on the same resource), so the executive per-resource view needs all of
+    them. This returns the full aspect set at each resource's most-recent run.
+    """
+    client = _bq(config, bq)
+    table = _evidence_table(config)
+    sql = f"""
+        WITH latest AS (
+          SELECT control_id, project, region, resource_id, MAX(run_id) AS run_id
+          FROM {table}
+          GROUP BY control_id, project, region, resource_id
+        )
+        SELECT e.run_id, e.control_id, e.project, e.region, e.resource_id,
+               e.assessment, e.collected_at, e.record_hash
+        FROM {table} e
+        JOIN latest l
+          ON e.control_id = l.control_id AND e.project = l.project
+         AND e.region = l.region AND e.resource_id = l.resource_id
+         AND e.run_id = l.run_id
+    """
+    return [dict(r) for r in client.query(sql)]
+
+
+def first_seen(config: Config, *, bq=None) -> dict[str, dict]:
+    """Earliest run/timestamp each resource-record key was observed — for the
+    auto-capture / discovery view (a resource first seen in the latest run is newly
+    discovered). Keyed by 'control_id|project|region|resource_id'.
+    """
+    client = _bq(config, bq)
+    sql = f"""
+        SELECT control_id, project, region, resource_id,
+               MIN(run_id) AS first_run, MIN(collected_at) AS first_seen
+        FROM {_evidence_table(config)}
+        GROUP BY control_id, project, region, resource_id
+    """
+    out: dict[str, dict] = {}
+    for r in client.query(sql):
+        key = f"{r['control_id']}|{r['project']}|{r['region']}|{r['resource_id']}"
+        out[key] = {"first_run": r["first_run"], "first_seen": r["first_seen"]}
+    return out
+
+
 def previous_assessments(config: Config, *, bq=None) -> dict[str, str]:
     """Per (control_id, resource_id) the SECOND-latest assessment — for transition
     badges on the grid (same key shape the alerting path uses). Navigation only.
@@ -181,29 +272,75 @@ def runs_index(config: Config, *, bq=None) -> list[dict]:
     return [dict(r) for r in client.query(sql)]
 
 
+def sample_sql_text(
+    config: Config, *, control_id=None, project=None, run_id=None,
+    start=None, end=None, limit=50, order="random",
+) -> str:
+    """The exact SQL the sampling query runs, params inlined — shown to the auditor
+    and used to build the BigQuery console deep-link (transparency, re-performability).
+    """
+    conds = []
+    if control_id:
+        conds.append(f"control_id = '{control_id}'")
+    if project:
+        conds.append(f"project = '{project}'")
+    if run_id:
+        conds.append(f"run_id = '{run_id}'")
+    if start:
+        conds.append(f"collected_at >= '{start}'")
+    if end:
+        conds.append(f"collected_at <= '{end}'")
+    where = ("WHERE " + " AND ".join(conds)) if conds else ""
+    order_by = "RAND()" if order == "random" else "collected_at DESC"
+    return (
+        "SELECT run_id, control_id, project, region, resource_id, collected_at, record_hash\n"
+        f"FROM {_evidence_table(config)}\n"
+        f"{where}\nORDER BY {order_by}\nLIMIT {int(limit)}"
+    )
+
+
 def sample_candidates(
     config: Config, *, control_id: str | None = None, project: str | None = None,
-    run_id: str | None = None, limit: int = 200, bq=None,
+    run_id: str | None = None, start: str | None = None, end: str | None = None,
+    limit: int = 50, order: str = "random", bq=None,
 ) -> list[dict]:
-    """Filtered navigation rows for sampling — NO verdict column is surfaced here."""
-    client = _bq(config, bq)
-    conds, params = [], []
+    """Filtered navigation rows for sampling — NO verdict column is surfaced here.
+
+    Supports a collected_at date range and an N-row sample (random by default — the
+    statistically defensible auditor pick), or most-recent when order='recent'.
+    """
     from google.cloud import bigquery  # lazy: only for ScalarQueryParameter
 
+    client = _bq(config, bq)
+    conds, params = [], []
     for col, val in (("control_id", control_id), ("project", project), ("run_id", run_id)):
         if val:
             conds.append(f"{col} = @{col}")
             params.append(bigquery.ScalarQueryParameter(col, "STRING", val))
+    if start:
+        conds.append("collected_at >= @start")
+        params.append(bigquery.ScalarQueryParameter("start", "STRING", start))
+    if end:
+        conds.append("collected_at <= @end")
+        params.append(bigquery.ScalarQueryParameter("end", "STRING", end))
     where = ("WHERE " + " AND ".join(conds)) if conds else ""
+    order_by = "RAND()" if order == "random" else "collected_at DESC"
     sql = f"""
         SELECT run_id, control_id, project, region, resource_id, collected_at, record_hash
         FROM {_evidence_table(config)}
         {where}
-        ORDER BY collected_at DESC
+        ORDER BY {order_by}
         LIMIT {int(limit)}
     """
     job = client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params))
     return [dict(r) for r in job]
+
+
+def bq_console_link(project: str, sql: str) -> str:
+    """A BigQuery console deep-link that opens the given SQL pre-filled."""
+    import urllib.parse
+
+    return f"{BQ_CONSOLE}?project={project}&ws=!1m0&sql={urllib.parse.quote(sql)}"
 
 
 # --- GCS WORM verification (AUTHORITATIVE; never cached) ----------------------
@@ -253,6 +390,20 @@ def fetch_and_verify(config: Config, key: str, *, client=None) -> dict:
     except Exception as exc:  # noqa: BLE001 — read/parse failure is loss of visibility
         return {"hash_ok": False, "stored_hash": None, "recomputed_hash": None,
                 "record": None, "generation": None, "error": f"{type(exc).__name__}: {exc}"}
+
+
+def fetch_records_for(config: Config, rows: list[dict], *, client=None) -> list[dict]:
+    """Batch fetch+verify the WORM objects for a set of navigation rows.
+
+    Returns one dict per row: {row, verify} where `verify` is the `fetch_and_verify`
+    result (record, hash_ok, …). Used when a control card expands to show each
+    resource's CURRENT configuration + live hash re-verification together.
+    """
+    storage_client = _storage(config, client)
+    return [
+        {"row": r, "verify": fetch_and_verify(config, object_key(r), client=storage_client)}
+        for r in rows
+    ]
 
 
 def bucket_lock_state(config: Config, *, client=None) -> dict:

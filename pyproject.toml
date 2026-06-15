@@ -22,7 +22,7 @@ dev = [
     "jsonschema>=4.0",  # optional: validate the OSCAL stretch artifact vs usnistgov schema (CI)
 ]
 dashboard = [
-    "streamlit>=1.36",  # read-only auditor dashboard — deploys to Cloud Run (PRD §8)
+    "streamlit>=1.49",  # read-only auditor dashboard — deploys to Cloud Run (PRD §8)
 ]
 
 [build-system]

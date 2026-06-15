@@ -134,3 +134,50 @@ def test_fetch_and_verify_read_error_is_loss_of_visibility():
 
     res = data.fetch_and_verify(CFG, "k", client=_Boom())
     assert res["hash_ok"] is False and res["record"] is None and res["error"]
+
+
+# --- new executive pure helpers ----------------------------------------------
+
+
+def test_kpi_summary_counts_and_pct():
+    rows = [{"assessment": a} for a in ("PASS", "PASS", "FAIL", "UNKNOWN")]
+    k = data.kpi_summary(rows)
+    assert k["counts"] == {"PASS": 2, "FAIL": 1, "UNKNOWN": 1, "FINDING": 0}
+    assert k["total"] == 4 and k["compliance_pct"] == 50
+
+
+def test_group_controls_by_domain_uses_catalog():
+    g = data.group_controls_by_domain(["AU-2", "CP-9", "AU-11", "CP-6"])
+    from aegis.dashboard import catalog
+    assert set(g[catalog.DOMAIN_AUDIT]) == {"AU-2", "AU-11"}
+    assert set(g[catalog.DOMAIN_BACKUP]) == {"CP-9", "CP-6"}
+
+
+def test_filter_by_framework():
+    ids = ["AU-2", "CM-5", "CP-9"]  # CM-5 has no SOC2 ref
+    assert set(data.filter_by_framework(ids, "FedRAMP-High")) == {"AU-2", "CM-5", "CP-9"}
+    assert "CM-5" not in data.filter_by_framework(ids, "SOC 2")
+
+
+def test_coverage_matrix():
+    rows = [
+        {"project": "p1", "region": "global"}, {"project": "p1", "region": "global"},
+        {"project": "p2", "region": "europe-west1"},
+    ]
+    cm = data.coverage_matrix(rows)
+    assert cm["projects"] == ["p1", "p2"]
+    assert cm["cells"][("p1", "global")] == 2 and cm["cells"][("p2", "europe-west1")] == 1
+
+
+def test_sample_sql_text_includes_filters_and_limit():
+    sql = data.sample_sql_text(CFG, control_id="AU-2", start="2026-06-01T00:00:00Z",
+                               end="2026-06-14T23:59:59Z", limit=25, order="random")
+    assert "control_id = 'AU-2'" in sql
+    assert "collected_at >= '2026-06-01T00:00:00Z'" in sql
+    assert "ORDER BY RAND()" in sql and "LIMIT 25" in sql
+
+
+def test_bq_console_link_encodes_sql_and_project():
+    link = data.bq_console_link("aegis-8472", "SELECT * FROM `t` WHERE x = 'y'")
+    assert link.startswith("https://console.cloud.google.com/bigquery?project=aegis-8472")
+    assert "SELECT%20%2A%20FROM" in link  # url-encoded

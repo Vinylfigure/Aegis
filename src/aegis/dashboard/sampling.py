@@ -1,12 +1,16 @@
-"""View B — auditor sampling with on-the-fly hash re-verification.
+"""View B — auditor sampling: completeness + accuracy over a date range.
 
-The candidate table is BigQuery NAVIGATION — no verdict column. The auditor picks
-a record and clicks "Pull & verify": the dashboard downloads the actual WORM object
-from GCS and RE-VERIFIES its SHA-256 live. The verdict is shown ONLY after the
-integrity check passes; a mismatch raises a tamper banner and suppresses it.
+The auditor picks a date range, control/project, and a sample size N. Aegis pulls N
+records (random by default — the defensible pick), shows the **completeness** of the
+run (two-source population, gaps) and the **accuracy** of the sample (re-performs each
+record's SHA-256 against the WORM object), and exposes the exact **SQL** + a one-click
+**BigQuery** deep-link. Completeness = we pulled the whole in-scope population; accuracy
+= each row matches its immutable source.
 """
 
 from __future__ import annotations
+
+from datetime import date, timedelta
 
 import streamlit as st
 
@@ -15,72 +19,83 @@ from aegis.dashboard import data
 
 
 def render(config: Config, runs: list[dict], controls: list[str]) -> None:
-    st.subheader("Auditor sampling — re-perform the evidence")
-    st.caption(
-        "BigQuery is navigation only. Pull the immutable WORM object from GCS and "
-        "recompute its SHA-256 — the verdict shows only after integrity passes."
-    )
+    st.subheader("Auditor sampling — completeness & accuracy")
+    st.caption("Sample any project/control/time window. We re-perform each record's hash against "
+               "the immutable WORM object and prove the population was pulled in full.")
 
-    c1, c2, c3 = st.columns(3)
-    control = c1.selectbox("Control", ["(any)"] + controls)
-    run_ids = [r["run_id"] for r in runs]
-    run_id = c2.selectbox("Run", ["(any)"] + run_ids)
-    project = c3.text_input("Project (optional)") or None
+    # ---- sample controls ----
+    today = date.today()
+    default_from = today - timedelta(days=30)
+    c = st.columns([1, 1, 1.3, 1.3, 1])
+    d_from = c[0].date_input("From", value=default_from)
+    d_to = c[1].date_input("To", value=today)
+    control = c[2].selectbox("Control", ["(any)"] + controls)
+    project = c[3].text_input("Project (optional)") or None
+    n = c[4].slider("Sample size", 1, 100, 10)
+    order = st.radio("Selection", ["random", "recent"], horizontal=True,
+                     help="Random is the statistically defensible auditor sample.")
 
-    candidates = data.sample_candidates(
-        config,
-        control_id=None if control == "(any)" else control,
-        project=project,
-        run_id=None if run_id == "(any)" else run_id,
-    )
-    st.write(f"{len(candidates)} candidate record(s) — navigation columns only:")
-    st.dataframe(
-        [
-            {k: c[k] for k in ("run_id", "control_id", "project", "region",
-                               "resource_id", "collected_at", "record_hash")}
-            for c in candidates
-        ],
-        use_container_width=True,
-    )
+    start = f"{d_from}T00:00:00Z"
+    end = f"{d_to}T23:59:59Z"
+    cid = None if control == "(any)" else control
+    sql_text = data.sample_sql_text(config, control_id=cid, project=project,
+                                    start=start, end=end, limit=n, order=order)
 
-    # Bucket Lock / WORM posture panel.
-    lock = data.bucket_lock_state(config)
-    with st.expander("Evidence bucket WORM posture", expanded=False):
-        if lock["error"]:
-            st.warning(f"Could not read bucket state: {lock['error']}")
-        else:
-            st.write(
-                {
-                    "retention_days": round(lock["retention_seconds"] / 86400, 2),
-                    "retention_locked": lock["retention_locked"],
-                    "versioning": lock["versioning"],
-                }
-            )
+    with st.expander("Query used (re-perform this yourself)"):
+        st.code(sql_text, language="sql")
+        st.markdown(f"[Open in BigQuery console]({data.bq_console_link(config.project, sql_text)})")
 
-    if not candidates:
+    if not st.button("Pull sample & verify", type="primary"):
         return
 
-    options = {f"{c['control_id']} · {c['resource_id']} · {c['record_hash'][:18]}…": c
-               for c in candidates}
-    chosen = st.selectbox("Select a record to sample", list(options))
-    if st.button("Pull & verify sample", type="primary"):
-        row = options[chosen]
-        result = data.fetch_and_verify(config, data.object_key(row))
-        if result["error"]:
-            st.error(f"Loss of visibility — could not retrieve/parse object: {result['error']}")
-            return
-        cols = st.columns(2)
-        cols[0].metric("Stored hash", result["stored_hash"][:22] + "…")
-        cols[1].metric("Recomputed hash", result["recomputed_hash"][:22] + "…")
-        if not result["hash_ok"]:
-            st.error("⛔ INTEGRITY FAILURE — recomputed hash ≠ stored hash. "
-                     "Record altered; verdict suppressed.")
-            return
-        st.success("✅ Integrity verified — SHA-256 re-performed live over "
-                   "raw_observation + endpoint + timestamp.")
-        rec = result["record"]
-        st.write({"assessment": rec.assessment, "control_id": rec.control_id,
-                  "resource": rec.resource.id, "reason": rec.reason,
-                  "object_generation": result["generation"]})
-        with st.expander("raw_observation (the evidence)"):
-            st.json(rec.raw_observation)
+    candidates = data.sample_candidates(config, control_id=cid, project=project,
+                                        start=start, end=end, limit=n, order=order)
+    if not candidates:
+        st.warning("No records match that window/filter.")
+        return
+
+    # ---- ACCURACY: re-perform the hash of every sampled record ----
+    with st.spinner(f"Re-verifying {len(candidates)} record(s) against WORM…"):
+        fetched = data.fetch_records_for(config, candidates)
+    verified = sum(1 for f in fetched if f["verify"]["hash_ok"])
+    mismatches = [f for f in fetched if not f["verify"]["hash_ok"]]
+
+    a, b = st.columns(2)
+    a.metric("Accuracy — hashes re-verified", f"{verified}/{len(fetched)}")
+    b.metric("Integrity failures", len(mismatches),
+             delta=None if not mismatches else "investigate", delta_color="inverse")
+    if mismatches:
+        st.error("Records whose recomputed SHA-256 did not match the stored hash — "
+                 "potential tampering/backfill:")
+        st.dataframe([{**m["row"], "error": m["verify"]["error"]} for m in mismatches],
+                     width="stretch")
+    else:
+        st.success("Every sampled record re-performed: recomputed SHA-256 == stored hash. "
+                   "Evidence is accurate and untampered.")
+
+    # ---- COMPLETENESS: did we pull the whole population for the covered run? ----
+    run_ids = sorted({c["run_id"] for c in candidates})
+    latest = run_ids[-1]
+    recon = data.load_run_object(config, latest, "reconciliation")
+    st.markdown("#### Completeness")
+    if not recon:
+        st.info(f"No reconciliation object for run {latest} (or read denied).")
+    else:
+        pbs = recon.get("population_by_source", {})
+        delta = recon.get("delta", 0)
+        gaps = [f for f in recon.get("unenrolled_findings", [])
+                if f.get("finding") in ("project_uncovered", "region_uncovered")]
+        cc = st.columns(3)
+        cc[0].metric("CAI population", pbs.get("cai", "?"))
+        cc[1].metric("List-API population", pbs.get("list_api", "?"))
+        cc[2].metric("Unaccounted (delta)", delta, delta_color="inverse")
+        st.caption(f"Two independent enumerations of run `{latest}`. Agreement (delta 0) "
+                   f"demonstrates completeness; coverage boundary: "
+                   f"{', '.join(recon.get('coverage_boundary', [])) or '—'}.")
+        if gaps:
+            st.warning("Population gaps (uncovered project/region) in this run:")
+            st.json(gaps)
+
+    # ---- the sampled records (navigation columns only) ----
+    with st.expander(f"Sampled records ({len(candidates)})"):
+        st.dataframe(candidates, width="stretch")
