@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from urllib.parse import quote
 
 from aegis.config import Config
 from aegis.schema import EvidenceRecord, Resource, record_hash
@@ -95,8 +94,6 @@ def _clients() -> dict:
         "logging_metrics": MetricsServiceV2Client(),
         "monitoring": monitoring_v3.AlertPolicyServiceClient(),
         "crm": discovery.build("cloudresourcemanager", "v1", cache_discovery=False),
-        "iam": discovery.build("iam", "v2", cache_discovery=False),
-        "orgpolicy": discovery.build("orgpolicy", "v2", cache_discovery=False),
     }
 
 
@@ -201,36 +198,6 @@ def _read_evidence_integrity(storage_client, bucket_name: str) -> dict:
         return _err(exc)
 
 
-def _read_prevention(project: str, iam, orgpolicy) -> dict:
-    """CM-5/AC-6(9): READ (evidence, don't author) preventive guardrails — IAM Deny
-    policies + Org Policies on the project. Both reads failing → UNKNOWN; otherwise a
-    truthful verdict (none configured → FAIL, surfaced honestly, not hidden).
-    """
-    deny_count: int | None = None
-    orgpol_count: int | None = None
-    errors: list[str] = []
-    try:
-        attach = quote(f"cloudresourcemanager.googleapis.com/projects/{project}", safe="")
-        deny = iam.policies().listPolicies(parent=f"policies/{attach}/denypolicies").execute()
-        deny_count = len(deny.get("policies", []))
-    except Exception as exc:  # noqa: BLE001
-        errors.append(f"deny:{type(exc).__name__}")
-    try:
-        pols = orgpolicy.projects().policies().list(parent=f"projects/{project}").execute()
-        orgpol_count = len(pols.get("policies", []))
-    except Exception as exc:  # noqa: BLE001
-        errors.append(f"orgpolicy:{type(exc).__name__}")
-    if deny_count is None and orgpol_count is None:
-        return {"error": "prevention_read_failed", "detail": ";".join(errors)[:200]}
-    return {
-        "deny_policy_present": bool(deny_count) or bool(orgpol_count),
-        "breakglass_monitored": False,  # break-glass monitoring is an org-config extension
-        "_deny_count": deny_count or 0,
-        "_orgpolicy_count": orgpol_count or 0,
-        "_errors": errors,
-    }
-
-
 def _read_org_sink(logging_config, org_id: str, sink_name: str) -> dict:
     """logging sinks.get → include_children + exclusions (AU-6 export completeness)."""
     try:
@@ -278,7 +245,7 @@ def _collect_project(
     region: str,
     data_access_eligible: set[str] | None = None,
 ) -> list[EvidenceRecord]:
-    """Per-PROJECT audit config: AU-2, data_access, CM-5, AU-5(2), SI-4.
+    """Per-PROJECT audit config: AU-2, data_access, AU-3, AU-5(2), SI-4.
 
     Each read is already individually wrapped (its helper returns an error dict →
     UNKNOWN) and the project block as a whole is re-wrapped by the caller so a denied
@@ -326,14 +293,6 @@ def _collect_project(
               "cloudresourcemanager.projects.getIamPolicy", au3_raw, "AU-3")
     )
 
-    # CM-5 prevention — read IAM Deny + Org Policy guardrails (truthful FAIL if none)
-    prev_raw = _read_prevention(project, cl["iam"], cl["orgpolicy"])
-    records.append(
-        _make(config, run_id, "CM-5", ["FedRAMP-High:CM-5", "FedRAMP-High:AC-6(9)"],
-              res("preventive_guardrails", project),
-              "iam.policies.listPolicies+orgpolicy.policies.list", prev_raw, "prevention")
-    )
-
     # AU-5(2) failure-alert policy exists
     alert_raw = _read_alert_policies(cl["monitoring"], project)
     records.append(
@@ -375,9 +334,6 @@ def _project_unknowns(config: Config, run_id: str, project: str, region: str,
               ["FedRAMP-High:AU-3", "FedRAMP-High:AU-3(1)", "SOC2:CC7.2"],
               res("audit_content_config", project),
               "cloudresourcemanager.projects.getIamPolicy", err, "AU-3"),
-        _make(config, run_id, "CM-5", ["FedRAMP-High:CM-5", "FedRAMP-High:AC-6(9)"],
-              res("preventive_guardrails", project),
-              "iam.policies.listPolicies+orgpolicy.policies.list", err, "prevention"),
         _make(config, run_id, "AU-5(2)", ["FedRAMP-High:AU-5(2)", "SOC2:CC7.2"],
               res("monitoring_alert_policy", project),
               "monitoring.alertPolicies.list", err, "AU-5(2)"),
@@ -406,7 +362,7 @@ def collect(
 
     ORG-LEVEL controls (AU-6 org sink, the central-log-bucket trio AU-11/SC-28(1)/
     AU-9(4), and AU-9(3) evidence integrity) are evidenced ONCE for the host project.
-    PER-PROJECT controls (AU-2, data_access, CM-5, AU-5(2), SI-4) are evaluated for
+    PER-PROJECT controls (AU-2, data_access, AU-3, AU-5(2), SI-4) are evaluated for
     EVERY project in `projects` (default `[config.project]`). Each project's block is
     independently wrapped: a denied/failed read for one project becomes UNKNOWN for
     that project only, never dropping the others.
@@ -472,7 +428,7 @@ def collect(
         )
 
     # --- PER-PROJECT CONTROLS (one set per project in the fleet) ---------------
-    # AU-2 + data_access + CM-5 + AU-5(2) + SI-4 are project-level config (Project asset).
+    # AU-2 + data_access + AU-3 + AU-5(2) + SI-4 are project-level config (Project asset).
     if want(_PROJECT):
         for proj in fleet:
             try:

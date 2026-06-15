@@ -128,10 +128,6 @@ CASES = [
     ("detection_rule", {"present": ["sinks.delete", "setIamPolicy"], "required": ["sinks.delete"]}, "PASS"),
     ("detection_rule", {"present": ["sinks.delete"], "required": ["sinks.delete", "setIamPolicy"]}, "FAIL"),
     ("detection_rule", {"status_code": 403}, "UNKNOWN"),
-    # prevention (CM-5/AC-6(9))
-    ("prevention", {"deny_policy_present": True, "breakglass_monitored": True}, "PASS"),
-    ("prevention", {"deny_policy_present": True, "breakglass_monitored": False}, "FAIL"),
-    ("prevention", {"status_code": 403}, "UNKNOWN"),
     # backup_retention (CP-9/SI-12)
     ("backup_retention", {"retained_backups": 30, "required_backups": 14}, "PASS"),
     ("backup_retention", {"retained_backups": 7, "required_backups": 14}, "FAIL"),
@@ -173,7 +169,6 @@ def test_unknown_never_passes_on_any_control():
         "AU-9(4)",
         "AU-5(2)",
         "detection_rule",
-        "prevention",
         "backup_retention",
         "CP-9(8)",
         "offsite_region",

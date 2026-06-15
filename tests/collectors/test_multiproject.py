@@ -2,7 +2,7 @@
 EVERY project in the boundary, while org-level controls are evidenced ONCE.
 
 All reads use fake GCP clients (no network). The key invariants:
-  * per-project AU-2/data_access/AU-5(2)/SI-4/CM-5 appear once PER project,
+  * per-project AU-2/data_access/AU-3/AU-5(2)/SI-4 appear once PER project,
   * the org-level singletons (AU-6, AU-11, SC-28(1), AU-9(4), AU-9(3)) appear EXACTLY
     once regardless of fleet size,
   * a client that raises for ONE project → that project's records UNKNOWN, others
@@ -19,7 +19,7 @@ CFG = Config(project="host", org_id="o", region="europe-west1", evidence_bucket=
 # The org-level singleton controls, emitted ONCE for the host project.
 ORG_SINGLETONS = {"AU-6", "AU-11", "SC-28(1)", "AU-9(4)", "AU-9(3)"}
 # The per-project controls, one set PER project.
-PER_PROJECT = {"AU-2", "data_access", "CM-5", "AU-5(2)", "SI-4"}
+PER_PROJECT = {"AU-2", "data_access", "AU-3", "AU-5(2)", "SI-4"}
 
 
 class _Resp:
@@ -51,26 +51,6 @@ class _Crm:
                      "auditLogConfigs": [{"logType": "ADMIN_READ"}]}]})
 
         return _P()
-
-
-class _Iam:
-    def policies(self):
-        class _X:
-            def listPolicies(self, parent):  # noqa: N802 — mirrors IAM v2 method
-                return _Resp({"policies": []})
-
-        return _X()
-
-
-class _OrgPolicy:
-    def projects(self):
-        return self
-
-    def policies(self):
-        return self
-
-    def list(self, parent):
-        return _Resp({"policies": []})
 
 
 class _Monitoring:
@@ -116,8 +96,6 @@ class _LoggingConfig:
 def _audit_clients(boom_project=None):
     return {
         "crm": _Crm(boom_project),
-        "iam": _Iam(),
-        "orgpolicy": _OrgPolicy(),
         "monitoring": _Monitoring(),
         "logging_metrics": _Metrics(),
         "storage": _Storage(),
@@ -145,7 +123,7 @@ def test_audit_per_project_records_and_org_singletons_once():
     # Per-project controls appear once per project, keyed by Resource.project.
     assert _per_project_ids(recs, "AU-2", "project_audit_config") == ["A", "B", "C"]
     assert _per_project_ids(recs, "AU-2", "data_access_config") == ["A", "B", "C"]
-    assert _per_project_ids(recs, "CM-5", "preventive_guardrails") == ["A", "B", "C"]
+    assert _per_project_ids(recs, "AU-3", "audit_content_config") == ["A", "B", "C"]
     assert _per_project_ids(recs, "AU-5(2)", "monitoring_alert_policy") == ["A", "B", "C"]
     assert _per_project_ids(recs, "SI-4", "logging_metric") == ["A", "B", "C"]
 
@@ -214,7 +192,7 @@ def test_audit_one_project_read_denied_is_unknown_others_unaffected():
 
     def assess(project):
         return {r.assessment for r in recs if r.resource.project == project
-                and r.control_id in {"AU-2", "CM-5", "AU-5(2)", "SI-4"}}
+                and r.control_id in {"AU-2", "AU-3", "AU-5(2)", "SI-4"}}
 
     # B's audit-config read failed → its AU-2/data_access are UNKNOWN, never PASS.
     b_au2 = [r for r in recs if r.resource.project == "B" and r.control_id == "AU-2"]

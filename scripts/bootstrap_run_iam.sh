@@ -56,6 +56,16 @@ if gcloud secrets describe "$CHAT_SECRET" --project "$PROJECT" >/dev/null 2>&1; 
   gcloud secrets add-iam-policy-binding "$CHAT_SECRET" --project "$PROJECT" \
     --member="serviceAccount:${COLLECTOR_SA}" --role="roles/secretmanager.secretAccessor" >/dev/null
   echo "  granted collector SA accessor on secret ${CHAT_SECRET}."
+  # Mount the secret as AEGIS_CHAT_WEBHOOK on the collector job so it POSTs to Google
+  # Chat WITHOUT waiting on a CI redeploy. deploy.yml wires this on the next push too;
+  # this keeps the deployed job in sync the moment the operator creates the secret.
+  if gcloud run jobs describe "$JOB" --region "$REGION" --project "$PROJECT" >/dev/null 2>&1; then
+    gcloud run jobs update "$JOB" --region "$REGION" --project "$PROJECT" \
+      --set-secrets "AEGIS_CHAT_WEBHOOK=${CHAT_SECRET}:latest" >/dev/null
+    echo "  mounted ${CHAT_SECRET} as AEGIS_CHAT_WEBHOOK on job ${JOB}."
+  else
+    echo "  job ${JOB} not deployed yet — deploy.yml will mount the secret on first deploy."
+  fi
 else
   echo "  secret ${CHAT_SECRET} not present — skip (create it to enable Chat alerts)."
 fi
@@ -81,9 +91,10 @@ for B in "$CENTRAL_BUCKET" "$EVIDENCE_BUCKET"; do
     --role="projects/${PROJECT}/roles/${BUCKET_ROLE_ID}" >/dev/null
 done
 
-echo "[4/8] Collector SA -> orgpolicy viewer (CM-5 preventive-guardrail evidence)..."
-# Lets the deployed job read Org Policies so CM-5 is a real verdict (truthful FAIL when
-# none configured) rather than UNKNOWN. IAM-Deny read is best-effort in the collector.
+echo "[4/8] Collector SA -> orgpolicy viewer (vestigial; CM-5 removed)..."
+# Read-only and harmless. CM-5 (preventive guardrails) was removed — any config change
+# is a CM-5 violation absent a change-ticket workflow Aegis does not model — so this grant
+# is no longer required; left in place (read-only) to avoid an extra IAM churn.
 gcloud projects add-iam-policy-binding "$PROJECT" \
   --member="serviceAccount:${COLLECTOR_SA}" --role="roles/orgpolicy.policyViewer" \
   --condition=None >/dev/null

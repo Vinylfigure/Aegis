@@ -40,8 +40,12 @@ def new_run_id() -> str:
     return f"{ts}-{uuid.uuid4().hex[:4]}"
 
 
-def _transition_key(control_id: str, resource_id: str) -> str:
-    return f"{control_id}|{resource_id}"
+def _transition_key(control_id: str, resource_type: str, resource_id: str) -> str:
+    # Keyed by (control, resource_type, resource_id): some controls emit MULTIPLE
+    # records for the same resource_id under the same control_id but a different
+    # resource.type (e.g. AU-2 audit-config vs AU-2 data_access on a project). Without
+    # resource_type those collide and one transition masks the other.
+    return f"{control_id}|{resource_type}|{resource_id}"
 
 
 def _load_prev_state(config: Config, run_id: str) -> dict[str, str]:
@@ -60,11 +64,16 @@ def _load_prev_state(config: Config, run_id: str) -> dict[str, str]:
         from google.cloud import bigquery
 
         client = bigquery.Client(project=config.project)
+        # COALESCE(resource_type,'') so rows written before the resource_type column
+        # existed still match their current-run key (which also uses '' when type is
+        # empty) — avoids a one-time false transition storm on the migration boundary.
         sql = f"""
-            SELECT control_id, resource_id, assessment FROM (
-              SELECT control_id, resource_id, assessment,
+            SELECT control_id, resource_type, resource_id, assessment FROM (
+              SELECT control_id, COALESCE(resource_type, '') AS resource_type,
+                     resource_id, assessment,
                      ROW_NUMBER() OVER (
-                       PARTITION BY control_id, resource_id ORDER BY run_id DESC
+                       PARTITION BY control_id, COALESCE(resource_type, ''), resource_id
+                       ORDER BY run_id DESC
                      ) AS rn
               FROM `{config.project}.{config.dataset}.evidence`
               WHERE run_id < @run_id
@@ -77,9 +86,47 @@ def _load_prev_state(config: Config, run_id: str) -> dict[str, str]:
                 query_parameters=[bigquery.ScalarQueryParameter("run_id", "STRING", run_id)]
             ),
         )
-        return {_transition_key(r["control_id"], r["resource_id"]): r["assessment"] for r in job}
+        return {
+            _transition_key(r["control_id"], r["resource_type"], r["resource_id"]): r["assessment"]
+            for r in job
+        }
     except Exception:  # noqa: BLE001 — no prior state is a valid cold start
         return {}
+
+
+def _lookup_actor(project: str, resource_id: str) -> dict | None:
+    """Best-effort: WHO last mutated this resource, from Cloud Audit Logs (admin-activity).
+
+    Returns {principalEmail, methodName, timestamp} for the most recent matching entry, or
+    None on ANY failure (no logging access, no match, SDK absent) — the alert still fires
+    with control/resource/reason + the Logs Explorer link. Bounded: one read per transition
+    (transitions are few). Never raises (loss of the actor lookup must not fail the run).
+    """
+    if not resource_id:
+        return None
+    try:
+        from google.cloud import logging_v2
+
+        client = logging_v2.Client(project=project)
+        needle = resource_id.replace("gs://", "")
+        flt = (
+            f'logName="projects/{project}/logs/cloudaudit.googleapis.com%2Factivity" '
+            f'AND protoPayload.resourceName:"{needle}"'
+        )
+        for entry in client.list_entries(
+            filter_=flt, order_by=logging_v2.DESCENDING, page_size=1
+        ):
+            payload = entry.payload if isinstance(entry.payload, dict) else {}
+            auth = payload.get("authenticationInfo") or {}
+            ts = entry.timestamp.isoformat() if entry.timestamp else None
+            return {
+                "principalEmail": auth.get("principalEmail"),
+                "methodName": payload.get("methodName"),
+                "timestamp": ts,
+            }
+        return None
+    except Exception:  # noqa: BLE001 — best-effort enrichment; never fail the run/alert
+        return None
 
 
 def _write_run_object(bucket: str, run_id: str, name: str, payload: dict) -> str:
@@ -161,13 +208,24 @@ def run(config: Config | None = None) -> dict:
     # 3. Write WORM + index BQ
     written, hashes = 0, []
     curr_state: dict[str, str] = {}
+    records_by_key: dict[str, dict] = {}  # per-key context for the enriched Chat alert
     for rec in records:
         try:
             uri = write_record(config.evidence_bucket, rec)
             index_record(config.dataset, rec)
             written += 1
             hashes.append(rec.record_hash)
-            curr_state[_transition_key(rec.control_id, rec.resource.id)] = rec.assessment
+            key = _transition_key(rec.control_id, rec.resource.type, rec.resource.id)
+            curr_state[key] = rec.assessment
+            records_by_key[key] = {
+                "control_id": rec.control_id,
+                "project": rec.resource.project,
+                "region": rec.resource.region,
+                "resource_type": rec.resource.type,
+                "resource_id": rec.resource.id,
+                "reason": rec.reason,
+                "collected_at": rec.collected_at,
+            }
             print(f"  {rec.assessment:8} {rec.control_id:9} {rec.resource.id} -> {uri}")
         except Exception as exc:  # noqa: BLE001 — a write failure must not drop the run
             print(f"  WRITE-ERROR {rec.control_id} {rec.resource.id}: {exc}")
@@ -223,15 +281,26 @@ def run(config: Config | None = None) -> dict:
         except Exception as exc:  # noqa: BLE001 — OSCAL export must not fail the run
             print(f"[aegis] oscal export error: {exc}")
 
-    # 6. Alert on transitions (vs prior run)
+    # 6. Alert on transitions (vs prior run). Enrich each alerting transition with a
+    #    best-effort "who/when" from the audit log so the Chat card is glanceable.
     prev_state = _load_prev_state(config, run_id)
     transitions = compute_transitions(prev_state, curr_state)
+    actors = {
+        t["key"]: _lookup_actor(
+            records_by_key.get(t["key"], {}).get("project", config.project),
+            records_by_key.get(t["key"], {}).get("resource_id", ""),
+        )
+        for t in transitions
+    }
     try:
         alert_transitions(
             f"projects/{config.project}/topics/{config.topic}",
             run_id,
             transitions,
             chat_webhook=os.environ.get("AEGIS_CHAT_WEBHOOK"),
+            records=records_by_key,
+            actors=actors,
+            ctx={"project": config.project, "dataset": config.dataset},
         )
     except Exception as exc:  # noqa: BLE001 — alerting must not fail the run
         print(f"[aegis] alert error: {exc}")

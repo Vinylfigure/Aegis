@@ -214,6 +214,56 @@ def test_audit_events_parses_principal_method_timestamp():
     assert "cloudaudit" in res["filter"]
 
 
+def test_is_stale():
+    now = datetime(2026, 6, 15, 12, 0, 0, tzinfo=timezone.utc)
+    assert data.is_stale("2026-06-14T00:00:00Z", now) is True       # ~36h old
+    assert data.is_stale("2026-06-15T10:00:00Z", now) is False      # 2h old
+    assert data.is_stale("garbage", now) is False                   # unparseable → not hidden
+
+
+def test_config_diff_shows_changed_fields_only():
+    diff = data.config_diff(
+        {"retained_copies": 3, "online": 1, "schedule": "daily"},
+        {"retained_copies": 0, "online": 0, "schedule": "daily"})
+    d = {label: (old, new) for label, old, new in diff}
+    assert d["Retained copies"] == ("3", "0")
+    assert d["Online copies"] == ("1", "0")
+    assert "Schedule" not in d  # unchanged field omitted
+
+
+def test_config_diff_skips_internal_and_handles_missing_prior():
+    assert data.config_diff({}, {"retained_copies": 0}) == [("Retained copies", "—", "0")]
+    assert data.config_diff({"error": "x"}, {"error": "y"}) == []  # internal keys skipped
+
+
+def test_sample_sql_text_includes_resource_type_and_status():
+    sql = data.sample_sql_text(CFG, resource_type="sqladmin.Instance", assessment="FAIL", limit=5)
+    assert "resource_type = 'sqladmin.Instance'" in sql
+    assert "assessment = 'FAIL'" in sql
+    assert "resource_type, resource_id" in sql  # selected column present
+
+
+def test_project_display_resolves_and_degrades():
+    class _Proj:
+        def get(self, projectId):
+            class _Req:
+                def execute(_self):
+                    return {"name": "Aegis Host", "projectId": "aegis-8472"}
+            return _Req()
+
+    class _Client:
+        def projects(self):
+            return _Proj()
+
+    assert data.project_display("aegis-8472", client=_Client()) == "Aegis Host (aegis-8472)"
+
+    class _Boom:
+        def projects(self):
+            raise RuntimeError("denied")
+
+    assert data.project_display("159062685976", client=_Boom()) == "159062685976"
+
+
 def test_audit_events_degrades_on_error():
     class _Boom:
         def list_entries(self, **kw):

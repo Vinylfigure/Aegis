@@ -77,6 +77,7 @@ def index_record(dataset: str, record: EvidenceRecord, *, client=None) -> None:
         "control_id": record.control_id,
         "project": record.resource.project,
         "region": record.resource.region,
+        "resource_type": record.resource.type,
         "resource_id": record.resource.id,
         "collected_at": record.collected_at,
         "assessment": record.assessment,

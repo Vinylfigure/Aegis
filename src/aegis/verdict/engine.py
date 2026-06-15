@@ -219,17 +219,6 @@ def detection_rule(raw: dict) -> Verdict:
     return "FAIL", f"missing detective rules: {missing}"
 
 
-def prevention(raw: dict) -> Verdict:
-    """CM-5/AC-6(9): preventive deny/org-policy present with monitored break-glass."""
-    if _is_error(raw):
-        return _unknown(raw)
-    if not raw.get("deny_policy_present"):
-        return "FAIL", "no preventive deny/org-policy"
-    if raw.get("breakglass_monitored"):
-        return "PASS", "deny policy attached with monitored break-glass"
-    return "FAIL", "deny policy present but break-glass unmonitored"
-
-
 # --- Collector 2: Backup & Restore Validation --------------------------------
 
 
@@ -365,7 +354,6 @@ VERDICTS: dict[str, Callable[[dict], Verdict]] = {
     "AU-9(4)": au_9_4,
     "AU-5(2)": au_5_2,
     "detection_rule": detection_rule,
-    "prevention": prevention,
     "CP-9": cp_9,
     "CP-9:freshness": cp_9_freshness,
     "CP-9(2)": cp_9_2_restore,

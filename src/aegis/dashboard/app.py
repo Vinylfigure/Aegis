@@ -41,6 +41,11 @@ def _durations(_config):
     return data.compliance_duration(_config)
 
 
+@st.cache_data(ttl=900)
+def _project_names(_config, projects):
+    return {p: data.project_display(p) for p in projects}
+
+
 def _run_state(recon: dict | None, records: list[dict]) -> str:
     if recon is None:
         return "—"
@@ -96,12 +101,14 @@ def main() -> None:
     if recon is not None:
         recon = {**recon, "_run_state": _run_state(recon, records)}
 
+    pnames = _project_names(config, tuple(sorted({r["project"] for r in records})))
+
     if view == "Executive health":
-        health.render(config, records, recon, latest_age, _durations(config))
+        health.render(config, records, recon, latest_age, _durations(config), pnames)
     elif view == "Auditor sampling":
-        sampling.render(config, runs, sorted({r["control_id"] for r in records}))
+        sampling.render(config, runs, records)
     elif view == "Operational inventory":
-        osi.render(config, records, _first_seen(config), recon)
+        osi.render(config, records, _first_seen(config), recon, pnames)
     else:
         discovery.render(config, records, _first_seen(config), recon, latest_run)
 
