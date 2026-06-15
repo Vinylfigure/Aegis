@@ -1,8 +1,9 @@
-"""View C — per-control Operational System Inventory (OSI).
+"""View C — Operational System Inventory (OSI).
 
-In-scope resources supporting each control, split entity-responsible vs
-inherited-from-GCP (the documented `data.INHERITED_FROM_GCP` mapping), plus the
-latest run's completeness state and unenrolled findings.
+Every in-scope resource-check across all controls as one filterable, exportable table:
+control · framework · element · project/region · resource · status · first-seen ·
+responsibility. The flat inventory answers "what is in scope and is each item meeting
+its control?"; the per-control configuration drill-down lives on the Executive view.
 """
 
 from __future__ import annotations
@@ -10,43 +11,66 @@ from __future__ import annotations
 import streamlit as st
 
 from aegis.config import Config
-from aegis.dashboard import data
+from aegis.dashboard import catalog
 
 
-def render(config: Config, rows: list[dict], latest_run: str | None) -> None:
-    st.subheader("Operational System Inventory — per control")
-    st.caption(
-        "Resources in scope for each control, split into entity-responsible vs "
-        "inherited-from-the-GCP-substrate."
-    )
-    if not rows:
+def _rows(records: list[dict], first_seen: dict[str, dict]) -> list[dict]:
+    out = []
+    for r in records:
+        meta = catalog.control_meta(r["control_id"])
+        key = f"{r['control_id']}|{r['project']}|{r['region']}|{r['resource_id']}"
+        fs = first_seen.get(key, {})
+        out.append({
+            "control": r["control_id"],
+            "framework": " · ".join(catalog.frameworks_for(r["control_id"])) or "—",
+            "element": meta.element,
+            "project": r["project"],
+            "region": r["region"],
+            "resource": r["resource_id"],
+            "status": r["assessment"],
+            "responsibility": "inherited" if meta.responsibility == "inherited" else "entity",
+            "first_seen_run": fs.get("first_run", "—"),
+        })
+    return sorted(out, key=lambda x: (x["control"], x["project"], x["region"], x["resource"]))
+
+
+def render(config: Config, records: list[dict], first_seen: dict[str, dict],
+           run_recon: dict | None) -> None:
+    st.subheader("Operational System Inventory")
+    st.caption("Every in-scope resource-check across both evidence collectors. Filter, sort, "
+               "and export the population an auditor would sample from.")
+    if not records:
         st.info("No evidence indexed yet.")
         return
 
-    # Run-state + completeness from the authoritative reconciliation run object.
-    if latest_run:
-        recon = data.load_run_object(config, latest_run, "reconciliation")
-        if recon:
-            findings = recon.get("unenrolled_findings", [])
-            boundary = recon.get("coverage_boundary", [])
-            cols = st.columns(3)
-            cols[0].metric("Two-source delta", recon.get("delta", "—"))
-            cols[1].metric("Unenrolled findings", len(findings))
-            cols[2].metric("Coverage boundary types", len(boundary))
-            if findings:
-                with st.expander("Unenrolled / population findings"):
-                    st.json(findings)
+    rows = _rows(records, first_seen)
 
-    split = data.partition_osi(rows)
-    for control_id, parts in sorted(split.items()):
-        with st.expander(f"{control_id} — {len(parts['entity']) + len(parts['inherited'])} resource(s)"):
-            if parts["inherited"]:
-                st.markdown("**Inherited from GCP** (substrate-satisfied)")
-                st.dataframe([_view(r) for r in parts["inherited"]], use_container_width=True)
-            if parts["entity"]:
-                st.markdown("**Entity-responsible** (customer-configured)")
-                st.dataframe([_view(r) for r in parts["entity"]], use_container_width=True)
+    f = st.columns([1.3, 1.3, 1.6, 1])
+    controls = sorted({x["control"] for x in rows})
+    projects = sorted({x["project"] for x in rows})
+    fc = f[0].multiselect("Control", controls, default=controls)
+    fp = f[1].multiselect("Project", projects, default=projects)
+    fs_states = f[2].multiselect("Status", ["PASS", "FAIL", "UNKNOWN", "FINDING"],
+                                 default=["PASS", "FAIL", "UNKNOWN", "FINDING"])
+    resp = f[3].selectbox("Responsibility", ["all", "entity", "inherited"])
 
+    view = [x for x in rows if x["control"] in fc and x["project"] in fp
+            and x["status"] in fs_states and (resp == "all" or x["responsibility"] == resp)]
 
-def _view(r: dict) -> dict:
-    return {k: r.get(k) for k in ("project", "region", "resource_id", "assessment")}
+    c = st.columns(4)
+    c[0].metric("Resource-checks", len(view))
+    c[1].metric("Entity-responsible", sum(1 for x in view if x["responsibility"] == "entity"))
+    c[2].metric("Inherited from GCP", sum(1 for x in view if x["responsibility"] == "inherited"))
+    c[3].metric("Not meeting control", sum(1 for x in view if x["status"] != "PASS"))
+
+    st.dataframe(view, width="stretch", hide_index=True)
+
+    import csv
+    import io
+    buf = io.StringIO()
+    if view:
+        w = csv.DictWriter(buf, fieldnames=list(view[0].keys()))
+        w.writeheader()
+        w.writerows(view)
+    st.download_button("Download inventory (CSV)", buf.getvalue(),
+                       file_name="aegis_osi.csv", mime="text/csv")

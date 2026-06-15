@@ -80,8 +80,23 @@ for ROLE in roles/bigquery.dataViewer roles/bigquery.jobUser; do
   gcloud projects add-iam-policy-binding "$PROJECT" \
     --member "serviceAccount:${DASHBOARD_EMAIL}" --role "$ROLE" --condition=None >/dev/null
 done
+# Least-privilege custom role: the dashboard reads evidence OBJECTS (objects.get) and the
+# bucket WORM posture (buckets.get for retention/lock) — NOT objects.list/create/delete.
+# roles/storage.objectViewer alone lacks storage.buckets.get → the WORM-posture panel 403s.
+DASH_ROLE_ID="aegisDashboardReader"
+DASH_PERMS="storage.buckets.get,storage.objects.get"
+if gcloud iam roles describe "$DASH_ROLE_ID" --project "$PROJECT" >/dev/null 2>&1; then
+  gcloud iam roles update "$DASH_ROLE_ID" --project "$PROJECT" \
+    --permissions="$DASH_PERMS" --stage=GA >/dev/null
+else
+  gcloud iam roles create "$DASH_ROLE_ID" --project "$PROJECT" \
+    --title="aegis.dashboardReader" --stage=GA \
+    --description="Read-only evidence-object + bucket-posture read for the Aegis dashboard" \
+    --permissions="$DASH_PERMS" >/dev/null
+fi
 gcloud storage buckets add-iam-policy-binding "gs://${BUCKET}" \
-  --member "serviceAccount:${DASHBOARD_EMAIL}" --role roles/storage.objectViewer \
+  --member "serviceAccount:${DASHBOARD_EMAIL}" \
+  --role "projects/${PROJECT}/roles/${DASH_ROLE_ID}" \
   --project "$PROJECT" >/dev/null
 
 echo "== Bootstrap complete. Run 'bash scripts/verify_gcp.sh' to confirm. =="
