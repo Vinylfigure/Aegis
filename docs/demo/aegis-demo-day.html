@@ -8,7 +8,7 @@
   :root{
     --bg:#0d1117; --panel:#161b22; --panel2:#1c2230; --line:#30363d;
     --ink:#e6edf3; --muted:#9da7b3; --mono:#cdd9e5;
-    --pass:#3fb950; --fail:#f85149; --unknown:#d29922; --accent:#58a6ff; --headline:#bc8cff;
+    --pass:#3fb950; --fail:#f85149; --unknown:#d29922; --finding:#db6d28; --accent:#58a6ff; --headline:#bc8cff;
   }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);
@@ -28,7 +28,7 @@
   .beat.head .num{color:var(--headline)}
   .beat .ttl{font-weight:700;font-size:16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
   .arrow{font-family:ui-monospace,monospace;font-weight:700;font-size:12px}
-  .arrow.fail{color:var(--fail)} .arrow.unknown{color:var(--unknown)}
+  .arrow.fail{color:var(--fail)} .arrow.unknown{color:var(--unknown)} .arrow.finding{color:var(--finding)}
   .step{font-size:14px;margin:8px 0 0}
   .step b{color:#fff}
   code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#0b1016;border:1px solid var(--line);
@@ -38,6 +38,7 @@
   .chat{font-family:ui-monospace,monospace;background:#0b1f17;border:1px solid #1d3a2a;border-radius:6px;
     padding:4px 8px;display:inline-block;color:#aee0bd;font-size:12.5px}
   .chat.unknown{background:#241d0b;border-color:#3a2f1d;color:#e3c879}
+  .chat.finding{background:#2a1a0f;border-color:#3a2a1d;color:#e0a87a}
   .note{border:1px solid #3a2f1d;background:#1c1708;border-radius:10px;padding:12px 16px;margin:12px 0;font-size:14px;color:#e3c879}
   .note.good{border-color:#1d3a2a;background:#0c1c14;color:#aee0bd}
   a{color:var(--accent)}
@@ -54,7 +55,7 @@
     <label><input type="checkbox"> Baseline collector run executed <b>twice</b> (past cold-start — every control has a prior verdict).</label>
     <label><input type="checkbox"> Read-only viewer browser open (screen-shared); admin terminal ready (not mirrored).</label>
     <label><input type="checkbox"> Copy-panel open; <a href="https://console.cloud.google.com/logs/query?project=aegis-8472" target="_blank" rel="noopener">Logs Explorer</a> + <a href="https://console.cloud.google.com/bigquery?project=aegis-8472" target="_blank" rel="noopener">BigQuery</a> tabs ready.</label>
-    <label><input type="checkbox"> Google Chat space visible on screen.</label>
+    <label><input type="checkbox"> Google Chat space visible on screen — and the collector job actually mounts the webhook (<code>gcloud run jobs describe aegis-collector --region europe-west1 --project aegis-8472 --format=yaml | grep -i webhook</code> is non-empty; if not, redeploy after creating the <code>aegis-chat-webhook</code> secret).</label>
     <label><input type="checkbox"> <code>gcloud config get-value project</code> → <code>aegis-8472</code>.</label>
     <label><input type="checkbox"> Dashboard proxy running in a side terminal: <code>gcloud run services proxy aegis-dashboard --region europe-west1 --port 8080</code>; <code>http://localhost:8080</code> open in the viewer browser.</label>
   </div>
@@ -98,6 +99,10 @@
 
   <h2>Optional extra beats (if time / questions)</h2>
   <div class="beat"><div class="num">+</div><div>
+    <div class="ttl"><code>au3_logtype</code> — Data Access logging off on a regulated store <span class="arrow fail">AU-3 PASS → FAIL</span></div>
+    <div class="step say">For "what if data-plane access stops being logged?" Flips AU-3 (and data_access on the dashboard).</div>
+  </div></div>
+  <div class="beat"><div class="num">+</div><div>
     <div class="ttl"><code>au6_exclusion</code> — silent log exclusion <span class="arrow fail">AU-6 PASS → FAIL</span></div>
     <div class="step say">For "what if someone quietly drops logs from aggregation?"</div>
   </div></div>
@@ -105,7 +110,27 @@
     <div class="ttl"><code>au94_iam</code> — over-broad read on logs <span class="arrow fail">AU-9(4) PASS → FAIL</span></div>
   </div></div>
   <div class="beat"><div class="num">+</div><div>
+    <div class="ttl"><code>si4_metric</code> — a detection rule goes missing <span class="arrow fail">SI-4 PASS → FAIL</span></div>
+    <div class="step say">For "what if someone disables a tripwire?" Revert recreates the metric.</div>
+  </div></div>
+  <div class="beat"><div class="num">+</div><div>
     <div class="ttl"><code>au11_retention</code> · <code>cp6_colocate</code> — retention &amp; offsite posture <span class="arrow fail">PASS → FAIL</span></div>
+    <div class="step say"><b>Note:</b> <code>cp6_colocate</code> needs backups enabled — don't run it while <code>cp9_backups</code> is applied.</div>
+  </div></div>
+
+  <h2>Parity + auto-enrollment (Compute &amp; new resources)</h2>
+  <div class="note good"><b>The point of this group:</b> the same pipeline that catches Cloud SQL also catches Compute disks, and brand-new resources are picked up automatically by the asset feed — no manual onboarding.</div>
+  <div class="beat"><div class="num">+</div><div>
+    <div class="ttl"><code>cp9_disk</code> — detach a disk's snapshot schedule <span class="arrow finding">CP-9 PASS → FINDING</span></div>
+    <div class="step say">"Same control, Compute disk instead of Cloud SQL — the alert pipeline covers both."</div>
+  </div></div>
+  <div class="beat"><div class="num">+</div><div>
+    <div class="ttl"><code>new_resource_disk</code> — create an unscheduled disk <span class="arrow finding">auto-enroll → FINDING</span></div>
+    <div class="step say">The fast on-camera auto-enroll beat (seconds). "A new resource appears and is evidenced with no human step." Revert deletes it.</div>
+  </div></div>
+  <div class="beat"><div class="num">+</div><div>
+    <div class="ttl"><code>new_resource</code> — create a --no-backup Cloud SQL instance <span class="arrow fail">auto-enroll → FAIL</span></div>
+    <div class="step say"><b>Start early</b> — SQL create/delete takes minutes. Strongest auto-enrollment proof; revert deletes it.</div>
   </div></div>
 
   <h2>Dashboard finale (the live auditor proof)</h2>

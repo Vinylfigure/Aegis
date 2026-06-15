@@ -8,7 +8,7 @@
   :root{
     --bg:#0d1117; --panel:#161b22; --panel2:#1c2230; --line:#30363d;
     --ink:#e6edf3; --muted:#9da7b3; --mono:#cdd9e5;
-    --pass:#3fb950; --fail:#f85149; --unknown:#d29922; --accent:#58a6ff; --headline:#bc8cff;
+    --pass:#3fb950; --fail:#f85149; --unknown:#d29922; --finding:#db6d28; --accent:#58a6ff; --headline:#bc8cff;
   }
   *{box-sizing:border-box}
   html{scroll-behavior:smooth}
@@ -59,13 +59,15 @@
   .ctrl .badge{font-family:ui-monospace,monospace;font-weight:700;font-size:12px;padding:3px 8px;border-radius:6px;
     background:#21262d;border:1px solid var(--line);color:var(--mono)}
   .ctrl .arrow{font-family:ui-monospace,monospace;font-weight:700;font-size:13px}
-  .arrow.fail{color:var(--fail)} .arrow.unknown{color:var(--unknown)}
+  .arrow.fail{color:var(--fail)} .arrow.unknown{color:var(--unknown)} .arrow.finding{color:var(--finding)}
   .ctrl .name{font-weight:700;font-size:16px}
   .ctrl .star{margin-left:auto;color:var(--headline);font-size:12px;border:1px solid #43355f;border-radius:20px;padding:2px 10px}
   .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted);margin:14px 0 2px}
   .chat{font-family:ui-monospace,monospace;background:#0b1f17;border:1px solid #1d3a2a;border-radius:6px;
     padding:6px 10px;display:inline-block;color:#aee0bd;font-size:13px}
   .chat.unknown{background:#241d0b;border-color:#3a2f1d;color:#e3c879}
+  .chat.finding{background:#2a1a0f;border-color:#3a2a1d;color:#e0a87a}
+  .pill.finding{color:var(--finding);border-color:#3a2a1d}
   .det{font-size:13px;color:#e3c879;background:#1c1708;border:1px solid #3a2f1d;border-radius:8px;padding:10px 12px;margin-top:12px}
   .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   @media(max-width:900px){body{grid-template-columns:1fr} nav{display:none} .two{grid-template-columns:1fr}}
@@ -82,10 +84,11 @@
   <h2>The demo</h2>
   <a href="#flow">4 · The loop (one beat)</a>
   <a href="#dashboard">4.5 · The live dashboard</a>
-  <a href="#controls">5 · The 7 controls</a>
+  <a href="#controls">5 · The 12 live beats</a>
   <a href="#detection">6 · Detection layer</a>
   <a href="#headline">7 · Headline: UNKNOWN</a>
   <h2>Reference</h2>
+  <a href="#coverage">Control coverage (all 13)</a>
   <a href="#facts">Project / fleet facts</a>
   <a href="#trouble">Troubleshooting</a>
 </nav>
@@ -213,8 +216,8 @@ gcloud config get-value project</div>
 
   <!-- 5 CONTROLS -->
   <section id="controls">
-    <h2 class="sec">5 · The 7 controls</h2>
-    <p class="muted">Each flips exactly one verdict and is fully reversible. Cards are generated from the same control list the copy-panel uses.</p>
+    <h2 class="sec">5 · The 12 live beats</h2>
+    <p class="muted">Each flips a verdict and is fully reversible. Cards are generated from the same control list the copy-panel uses. For the controls that have <i>no</i> live beat (verify-only), see <a href="#coverage">Control coverage</a> below.</p>
     <div id="controlCards"></div>
   </section>
 
@@ -229,7 +232,7 @@ gcloud config get-value project</div>
       <tr><td><code>aegis_sink_deletions</code></td><td>"Aegis — logging sink deleted"</td><td>a logging sink is <b>deleted</b></td></tr>
     </table>
     <p>See them in the Console: <a href="https://console.cloud.google.com/monitoring/alerting?project=aegis-8472" target="_blank" rel="noopener">Monitoring → Alerting ↗</a> · <a href="https://console.cloud.google.com/logs/metrics?project=aegis-8472" target="_blank" rel="noopener">Logging → Log-based metrics ↗</a></p>
-    <div class="note"><b>Which demo control trips a detective policy?</b> Of the 7, <code>au2_exempt</code> is the clean "double signal": it flips the AU-2 verdict <i>and</i> trips the audit-config alert policy in real time. The others rely on the collector's transition alert (Google Chat) — <code>au6_exclusion</code> is an <i>update</i> (not a sink delete) and <code>au94_iam</code> touches the central-logs bucket (the policy watches the evidence bucket), so they don't trip the standalone log-match policies. Use <code>au2_exempt</code> when you want to show both layers at once.</div>
+    <div class="note"><b>Which demo control trips a detective policy?</b> <code>au2_exempt</code> is the clean "double signal": it flips the AU-2 verdict <i>and</i> trips the audit-config alert policy in real time. The others rely on the collector's transition alert (Google Chat) — <code>au6_exclusion</code> is an <i>update</i> (not a sink delete) and <code>au94_iam</code> touches the central-logs bucket (the policy watches the evidence bucket), so they don't trip the standalone log-match policies. Use <code>au2_exempt</code> when you want to show both layers at once.</div>
   </section>
 
   <!-- 7 HEADLINE -->
@@ -240,6 +243,29 @@ gcloud config get-value project</div>
       <p class="muted">This is the differentiator: <b>UNKNOWN is first-class</b>. Save it for last; it's the most memorable beat for a security audience.</p>
       <p><b>Expected Chat line:</b> <span class="chat unknown">CP-9 | aegis-app-noaudit-8472: FAIL → UNKNOWN ⚠ loss-of-visibility</span></p>
     </div>
+  </section>
+
+  <!-- COVERAGE -->
+  <section id="coverage">
+    <h2 class="sec">Control coverage — all 13 evidenced controls</h2>
+    <p class="muted">Every control Aegis evidences (mirrors the dashboard's control catalog). Most have a <span class="pill pass">live</span> beat you can flip on camera; a few are <span class="pill unknown">verify-only</span> — shown on the dashboard with an honest reason they aren't flipped live. The dashboard is the source of truth for the full matrix; this is your walkthrough map.</p>
+    <table>
+      <tr><th>Control</th><th>What it requires</th><th>Beat</th><th>How to demonstrate / verify</th></tr>
+      <tr><td><b>AU-2</b></td><td>Project audit logging enabled, no exemptions</td><td><span class="pill pass">live</span> <code>au2_exempt</code></td><td>Apply → Chat <span class="chat fail">AU-2 | aegis-app-nobackup-8472: PASS → FAIL</span> (also trips the real-time audit-config policy)</td></tr>
+      <tr><td><b>AU-3</b><br><span class="muted">+ data_access</span></td><td>Audit records capture required content (incl. data-plane log types)</td><td><span class="pill pass">live</span> <code>au3_logtype</code></td><td>Apply → Chat <span class="chat fail">AU-3 | aegis-8472: PASS → FAIL</span>. Same edit drops Data Access logging (data_access) — visible on the dashboard tile.</td></tr>
+      <tr><td><b>AU-5(2)</b></td><td>Real-time alert fires when audit logging itself fails</td><td><span class="pill unknown">verify-only</span></td><td>Steady PASS. Presence is satisfied by any of the three logging-named alert policies, so a single reversible flip isn't clean. Show it on the dashboard (Failure-alert policy = yes) and <a href="https://console.cloud.google.com/monitoring/alerting?project=aegis-8472" target="_blank" rel="noopener">Monitoring → Alerting ↗</a>.</td></tr>
+      <tr><td><b>AU-6</b></td><td>All projects exported centrally, no silent exclusions</td><td><span class="pill pass">live</span> <code>au6_exclusion</code></td><td>Apply → Chat <span class="chat fail">AU-6 | aegis-org-sink: PASS → FAIL</span></td></tr>
+      <tr><td><b>AU-9(3)</b></td><td>Integrity of stored evidence (hash re-verify over WORM)</td><td><span class="pill unknown">verify-only</span></td><td>Never mutate the evidence store. Demonstrate live on the dashboard: <b>Auditor sampling → Pull &amp; verify</b> recomputes the record's SHA-256 against the WORM object.</td></tr>
+      <tr><td><b>AU-9(4)</b></td><td>Log access restricted to a privileged subset</td><td><span class="pill pass">live</span> <code>au94_iam</code></td><td>Apply → Chat <span class="chat fail">AU-9(4) | aegis-central-logs-aegis-8472: PASS → FAIL</span></td></tr>
+      <tr><td><b>AU-11</b></td><td>Audit logs retained ≥365d and immutable</td><td><span class="pill pass">live</span> <code>au11_retention</code></td><td>Apply (throwaway bucket) → Chat <span class="chat fail">AU-11 | aegis-demo-lock-demo: PASS → FAIL</span></td></tr>
+      <tr><td><b>SC-28(1)</b></td><td>Evidence encrypted at rest to the org standard</td><td><span class="pill unknown">verify-only</span></td><td>Steady PASS — GCS at-rest encryption is FIPS-validated and CMEK isn't required by the demo org param, so it can't be made to FAIL without a code/org-param change. Show on the dashboard (FIPS-validated = yes).</td></tr>
+      <tr><td><b>SI-4</b></td><td>High-risk change detected (audit-config / evidence-IAM / sink deletions)</td><td><span class="pill pass">live</span> <code>si4_metric</code></td><td>Apply → Chat <span class="chat fail">SI-4 | aegis-8472: PASS → FAIL</span> (a required detection rule goes missing)</td></tr>
+      <tr><td><b>CP-9</b></td><td>Systems backed up: ≥3 copies/≥1 online (or PITR+cross-region), fresh, retained, enrolled</td><td><span class="pill pass">live</span> <code>cp9_backups</code> · <code>cp9_disk</code> · <code>new_resource</code> · <code>new_resource_disk</code></td><td>Backups off → <span class="chat fail">CP-9 | aegis-sql-demo: PASS → FAIL</span>; disk schedule off → <span class="chat finding">PASS → FINDING</span>; new resources auto-enroll → <span class="chat fail">ABSENT → FAIL/FINDING</span></td></tr>
+      <tr><td><b>CP-9(2)</b></td><td>Sampled test restore within SLA + row-count integrity invariant</td><td><span class="pill unknown">verify-only</span></td><td>Honest <b>UNKNOWN</b> today (row-count unverified). Driven by <code>scripts/restore_harness.sh</code> as a pre-run; show the record on the dashboard.</td></tr>
+      <tr><td><b>CP-9(8)</b></td><td>Backups encrypted to the org standard</td><td><span class="pill unknown">verify-only</span></td><td>Steady PASS — FIPS-validated, CMEK not required by the demo org param. Show on the dashboard.</td></tr>
+      <tr><td><b>CP-6</b></td><td>Backups region-separated from primary (offsite)</td><td><span class="pill pass">live</span> <code>cp6_colocate</code></td><td>Apply → Chat <span class="chat fail">CP-6 | aegis-sql-demo: PASS → FAIL</span>. <b>Needs backups enabled</b> — don't run while <code>cp9_backups</code> is applied.</td></tr>
+    </table>
+    <div class="note"><b>Headline beat sits on CP-9:</b> <code>lov_unknown</code> revokes the collector's read on <code>aegis-app-noaudit-8472</code> → <span class="chat unknown">CP-9 | aegis-app-noaudit-8472: FAIL → UNKNOWN</span> (see section 7).</div>
   </section>
 
   <!-- FACTS -->
@@ -263,7 +289,9 @@ gcloud config get-value project</div>
   <section id="trouble">
     <h2 class="sec">Troubleshooting</h2>
     <ul>
+      <li><b>No Chat alert <i>ever</i> fires (any beat).</b> The collector job must mount the webhook secret. Confirm with <code>gcloud run jobs describe aegis-collector --region europe-west1 --project aegis-8472 --format=yaml | grep -i webhook</code> — if empty, the <code>aegis-chat-webhook</code> secret isn't wired. Create the secret (if missing) then <b>redeploy the collector</b> (deploy.yml mounts <code>AEGIS_CHAT_WEBHOOK</code> only when the secret already exists). Until then runs still publish to Pub/Sub, just not to Chat.</li>
       <li><b>No alert fired after a flip.</b> You're likely at cold-start — run the baseline twice first (section 4). Confirm the run actually executed (section 3).</li>
+      <li><b>Transition storm right after the BigQuery <code>resource_type</code> migration.</b> Rows written before the column existed have a NULL <code>resource_type</code>; the prev-state query COALESCEs NULL→'' to match, but if you still see a one-time burst, just run the baseline collector twice so every key has a current prior verdict.</li>
       <li><b>Verdict didn't change.</b> Force a run; the asset feed may not have fired yet. Re-check the BigQuery query for the newest <code>collected_at</code>.</li>
       <li><b>gcloud flag rejected.</b> Flag spellings in <code>demo_mutate.sh</code> carry <code># validate:</code> notes — confirm against <code>gcloud … --help</code> before the live take.</li>
       <li><b>Wrong project.</b> <code>gcloud config get-value project</code>; the audit/IAM controls target the <i>app</i> projects, not the host.</li>
@@ -283,7 +311,7 @@ document.querySelectorAll('.cmd .cp').forEach(btn=>{
   });
 });
 
-// ---- the 7 controls (rich cards) ----
+// ---- the 12 live beats (rich cards) ----
 const P='aegis-8472';
 function logsUrl(query, project){ return `https://console.cloud.google.com/logs/query;query=${encodeURIComponent(query)}?project=${project}`; }
 
@@ -308,6 +336,14 @@ const CONTROLS=[
    detective:{text:'Also trips the real-time policy "Aegis — logging audit-config change detected".',
      query:'protoPayload.methodName="SetIamPolicy" AND protoPayload.serviceData.policyDelta.auditConfigDeltas:*', project:'aegis-app-nobackup-8472'} },
 
+ { id:'au3_logtype', control:'AU-3', kind:'fail', arrow:'PASS → FAIL',
+   name:'Turn off Data Access audit logging on a regulated store',
+   plain:'Removes the DATA_READ/DATA_WRITE log types from a regulated project’s allServices audit config, so audit records stop capturing data-plane access (AU-3 content gap). The same edit also flips data_access (eligible store, Data Access logging off) on the dashboard. ADMIN_READ is left on, so AU-2 stays PASS.',
+   target:'aegis-8472 (regulated host)',
+   raw:'# get-iam-policy → drop DATA_READ + DATA_WRITE from the allServices auditLogConfigs → set-iam-policy',
+   consoles:[{label:'IAM & Admin → Audit Logs (aegis-8472)', url:'https://console.cloud.google.com/iam-admin/audit?project=aegis-8472'}],
+   verify:"gcloud projects get-iam-policy aegis-8472 --format=json | jq '.auditConfigs[] | select(.service==\"allServices\") | .auditLogConfigs'",
+   chat:'AU-3 | aegis-8472: PASS → FAIL' },
  { id:'au6_exclusion', control:'AU-6', kind:'fail', arrow:'PASS → FAIL',
    name:'Add a silent exclusion to the org log sink',
    plain:'Adds an exclusion filter to the org sink so a class of logs is silently dropped from central aggregation.',
@@ -344,6 +380,38 @@ const CONTROLS=[
    verify:"gcloud sql instances describe aegis-sql-demo --project aegis-8472 --format='value(settings.backupConfiguration.location)'",
    chat:'CP-6 | aegis-sql-demo: PASS → FAIL' },
 
+ { id:'si4_metric', control:'SI-4', kind:'fail', arrow:'PASS → FAIL',
+   name:'Delete a high-risk-change detection rule',
+   plain:'Deletes the aegis_sink_deletions log-based metric — one of the required detective rules goes missing, so high-risk-change detection is incomplete. Revert recreates the metric from the bootstrap definition.',
+   target:'aegis_sink_deletions (aegis-8472)',
+   raw:'gcloud logging metrics delete aegis_sink_deletions --project aegis-8472 --quiet',
+   consoles:[{label:'Logging → Log-based Metrics', url:'https://console.cloud.google.com/logs/metrics?project=aegis-8472'}],
+   verify:"gcloud logging metrics list --project aegis-8472 --format='value(name)'",
+   chat:'SI-4 | aegis-8472: PASS → FAIL' },
+ { id:'cp9_disk', control:'CP-9', kind:'finding', arrow:'PASS → FINDING',
+   name:'Detach the snapshot schedule from a Compute disk',
+   plain:'Removes the snapshot-schedule policy from a demo disk — backup-eligible but now unenrolled (a FINDING). Proves the alert pipeline covers Compute disks, not just Cloud SQL.',
+   target:'aegis-disk-demo (europe-west1-b)',
+   raw:'gcloud compute disks remove-resource-policies aegis-disk-demo --zone=europe-west1-b --project aegis-8472 --resource-policies=aegis-snap-sched --quiet',
+   consoles:[{label:'Compute Engine → Disks → aegis-disk-demo', url:'https://console.cloud.google.com/compute/disks?project=aegis-8472'}],
+   verify:"gcloud compute disks describe aegis-disk-demo --zone=europe-west1-b --project aegis-8472 --format='value(resourcePolicies)'",
+   chat:'CP-9 | aegis-disk-demo: PASS → FINDING' },
+ { id:'new_resource', control:'CP-9', kind:'fail', arrow:'auto-enroll → FAIL',
+   name:'Create a non-compliant Cloud SQL instance (auto-enrollment)',
+   plain:'Creates a --no-backup Cloud SQL instance in a fleet project. The CAI feed auto-enrolls it and the scoped run records CP-9 FAIL — proving a brand-new resource is picked up and evidenced automatically. Revert DELETES it (create/delete takes minutes — start this beat early).',
+   target:'aegis-demo-newsql (aegis-app-nobackup-8472)',
+   raw:'gcloud sql instances create aegis-demo-newsql --project aegis-app-nobackup-8472 --database-version=POSTGRES_15 --tier=db-f1-micro --region=europe-west1 --no-backup …',
+   consoles:[{label:'Cloud SQL → Instances (aegis-app-nobackup-8472)', url:'https://console.cloud.google.com/sql/instances?project=aegis-app-nobackup-8472'}],
+   verify:"gcloud sql instances describe aegis-demo-newsql --project aegis-app-nobackup-8472 --format='value(name,settings.backupConfiguration.enabled)'",
+   chat:'CP-9 | aegis-demo-newsql: ABSENT → FAIL' },
+ { id:'new_resource_disk', control:'CP-9', kind:'finding', arrow:'auto-enroll → FINDING',
+   name:'Create an unscheduled Compute disk (fast auto-enrollment)',
+   plain:'Creates a Compute disk with no snapshot schedule in a fleet project — the fast on-camera auto-enrollment beat (seconds, not minutes). Auto-enrolls to a CP-9 FINDING (unenrolled). Revert DELETES it.',
+   target:'aegis-demo-newdisk (aegis-app-nobackup-8472)',
+   raw:'gcloud compute disks create aegis-demo-newdisk --project aegis-app-nobackup-8472 --zone=europe-west1-b --size=10GB --type=pd-standard',
+   consoles:[{label:'Compute Engine → Disks (aegis-app-nobackup-8472)', url:'https://console.cloud.google.com/compute/disks?project=aegis-app-nobackup-8472'}],
+   verify:"gcloud compute disks describe aegis-demo-newdisk --zone=europe-west1-b --project aegis-app-nobackup-8472 --format='value(name)'",
+   chat:'CP-9 | aegis-demo-newdisk: ABSENT → FINDING' },
  { id:'lov_unknown', control:'CP-9', kind:'unknown', arrow:'FAIL → UNKNOWN', headline:true,
    name:'Loss of visibility — revoke the collector’s read',
    plain:'The headline beat: revoke the collector’s cloudsql.viewer on one project. Aegis records UNKNOWN — never a synthesized PASS — and flags loss-of-visibility.',

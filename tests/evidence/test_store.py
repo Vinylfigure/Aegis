@@ -89,6 +89,8 @@ def test_index_record_inserts_flat_row():
     assert rows[0]["control_id"] == "AU-11"
     assert rows[0]["project"] == "cw-prod-eu"
     assert rows[0]["region"] == "europe-west1"
+    assert rows[0]["resource_type"] == "logging_sink"
+    assert rows[0]["resource_id"] == "gs://x"
     assert rows[0]["record_hash"] == rec.record_hash
     assert rows[0]["assessment"] == "PASS"
 

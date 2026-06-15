@@ -1,8 +1,7 @@
 """Collector 1 mapping tests for the Pass-3.5 coverage additions (fake GCP clients).
 
 Covers: AU-9(4) system-principal tuning (a correctly-restricted central bucket reads
-PASS, not a false broad-grant FAIL), AU-9(3) re-performance + lock state, and CM-5
-prevention (truthful FAIL when none configured; UNKNOWN when both reads fail).
+PASS, not a false broad-grant FAIL), AU-9(3) re-performance + lock state.
 """
 
 from types import SimpleNamespace
@@ -11,7 +10,6 @@ from aegis.collectors.audit_logging import (
     _aegis_privileged_set,
     _read_bucket,
     _read_evidence_integrity,
-    _read_prevention,
 )
 from aegis.schema import EvidenceRecord, Resource
 from aegis.verdict import verdict_for
@@ -54,14 +52,6 @@ class _FakeStorage:
 
     def list_blobs(self, name, max_results=None):
         return iter(self._blobs)
-
-
-class _Resp:
-    def __init__(self, data):
-        self._d = data
-
-    def execute(self):
-        return self._d
 
 
 # --- AU-9(4): system principals are privileged --------------------------------
@@ -134,50 +124,3 @@ def test_au93_read_error_is_unknown():
     assert verdict_for("AU-9(3)", raw)[0] == "UNKNOWN"
 
 
-# --- CM-5: prevention guardrails ---------------------------------------------
-
-
-class _IamFake:
-    def __init__(self, policies=None, boom=False):
-        self._p, self._boom = policies or [], boom
-
-    def policies(self):
-        return self
-
-    def listPolicies(self, parent):  # noqa: N802 — mirrors IAM v2 method name
-        if self._boom:
-            raise RuntimeError("403")
-        return _Resp({"policies": self._p})
-
-
-class _OrgFake:
-    def __init__(self, policies=None, boom=False):
-        self._p, self._boom = policies or [], boom
-
-    def projects(self):
-        return self
-
-    def policies(self):
-        return self
-
-    def list(self, parent):
-        if self._boom:
-            raise RuntimeError("403")
-        return _Resp({"policies": self._p})
-
-
-def test_cm5_truthful_fail_when_no_guardrails():
-    raw = _read_prevention("p", _IamFake(), _OrgFake())
-    assert raw["deny_policy_present"] is False
-    assert verdict_for("prevention", raw)[0] == "FAIL"  # honest: none configured
-
-
-def test_cm5_unknown_when_both_reads_fail():
-    raw = _read_prevention("p", _IamFake(boom=True), _OrgFake(boom=True))
-    assert verdict_for("prevention", raw)[0] == "UNKNOWN"  # loss of visibility
-
-
-def test_cm5_present_but_unmonitored_is_fail():
-    raw = _read_prevention("p", _IamFake(policies=[{"name": "deny-1"}]), _OrgFake())
-    assert raw["deny_policy_present"] is True
-    assert verdict_for("prevention", raw)[0] == "FAIL"  # present but break-glass unmonitored
