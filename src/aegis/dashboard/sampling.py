@@ -18,10 +18,27 @@ from aegis.config import Config
 from aegis.dashboard import data
 
 
+_ACCURACY_HELP = (
+    "Accuracy = does each evidence row faithfully match its source? For every sampled record "
+    "we re-download the immutable WORM object and RECOMPUTE its SHA-256 over "
+    "raw_observation + endpoint + timestamp, then compare to the stored hash. A match proves "
+    "the row was not altered or backfilled (re-performance)."
+)
+_COMPLETENESS_HELP = (
+    "Completeness = did we capture the WHOLE in-scope population? Each run independently "
+    "enumerates resources two ways — Cloud Asset Inventory and per-service list APIs — and "
+    "reconciles them. Agreement (delta 0) plus no uncovered project/region means nothing was "
+    "missed; a non-zero delta is a named gap and fails the run."
+)
+
+
 def render(config: Config, runs: list[dict], controls: list[str]) -> None:
     st.subheader("Auditor sampling — completeness & accuracy")
     st.caption("Sample any project/control/time window. We re-perform each record's hash against "
                "the immutable WORM object and prove the population was pulled in full.")
+    with st.expander("How accuracy & completeness are evaluated"):
+        st.markdown(f"**Accuracy.** {_ACCURACY_HELP}")
+        st.markdown(f"**Completeness.** {_COMPLETENESS_HELP}")
 
     # ---- sample controls ----
     today = date.today()
@@ -60,8 +77,9 @@ def render(config: Config, runs: list[dict], controls: list[str]) -> None:
     verified = sum(1 for f in fetched if f["verify"]["hash_ok"])
     mismatches = [f for f in fetched if not f["verify"]["hash_ok"]]
 
+    st.markdown("#### Accuracy", help=_ACCURACY_HELP)
     a, b = st.columns(2)
-    a.metric("Accuracy — hashes re-verified", f"{verified}/{len(fetched)}")
+    a.metric("Hashes re-verified", f"{verified}/{len(fetched)}", help=_ACCURACY_HELP)
     b.metric("Integrity failures", len(mismatches),
              delta=None if not mismatches else "investigate", delta_color="inverse")
     if mismatches:
@@ -77,7 +95,7 @@ def render(config: Config, runs: list[dict], controls: list[str]) -> None:
     run_ids = sorted({c["run_id"] for c in candidates})
     latest = run_ids[-1]
     recon = data.load_run_object(config, latest, "reconciliation")
-    st.markdown("#### Completeness")
+    st.markdown("#### Completeness", help=_COMPLETENESS_HELP)
     if not recon:
         st.info(f"No reconciliation object for run {latest} (or read denied).")
     else:

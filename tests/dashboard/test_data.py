@@ -181,3 +181,44 @@ def test_bq_console_link_encodes_sql_and_project():
     link = data.bq_console_link("aegis-8472", "SELECT * FROM `t` WHERE x = 'y'")
     assert link.startswith("https://console.cloud.google.com/bigquery?project=aegis-8472")
     assert "SELECT%20%2A%20FROM" in link  # url-encoded
+
+
+def test_logs_explorer_link():
+    link = data.logs_explorer_link("aegis-8472", 'logName="x"\nseverity>=DEFAULT')
+    assert link.startswith("https://console.cloud.google.com/logs/query;query=")
+    assert link.endswith("?project=aegis-8472")
+    assert "logName%3D" in link  # url-encoded filter
+
+
+def test_audit_events_parses_principal_method_timestamp():
+    class _Entry:
+        def __init__(self, rep):
+            self._rep = rep
+
+        def to_api_repr(self):
+            return self._rep
+
+    class _FakeLogging:
+        def list_entries(self, **kw):
+            return [_Entry({
+                "protoPayload": {"authenticationInfo": {"principalEmail": "ops@acme.com"},
+                                 "methodName": "cloudsql.instances.update"},
+                "timestamp": "2026-06-14T22:00:00Z"})]
+
+    res = data.audit_events(CFG, project="p", region="r", resource_id="db1",
+                            resource_type="sqladmin.Instance", client=_FakeLogging())
+    assert res["error"] is None
+    assert res["events"][0] == {"principal": "ops@acme.com",
+                                "method": "cloudsql.instances.update",
+                                "timestamp": "2026-06-14T22:00:00Z"}
+    assert "cloudaudit" in res["filter"]
+
+
+def test_audit_events_degrades_on_error():
+    class _Boom:
+        def list_entries(self, **kw):
+            raise RuntimeError("denied")
+
+    res = data.audit_events(CFG, project="p", region="r", resource_id="db1",
+                            resource_type="sqladmin.Instance", client=_Boom())
+    assert res["events"] == [] and res["error"]
