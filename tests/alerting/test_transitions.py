@@ -112,14 +112,19 @@ def test_steady_finding_no_alert():
 def test_logs_explorer_url_strips_gs_scheme_and_targets_project():
     url = logs_explorer_url("aegis-8472", "gs://aegis-central-logs-aegis-8472")
     assert url.startswith("https://console.cloud.google.com/logs/query;query=")
-    assert "project=aegis-8472" in url
+    assert url.endswith("?project=aegis-8472")
     assert "gs%3A%2F%2F" not in url  # scheme stripped before encoding
+    # filter slashes fully encoded so the console SPA router doesn't 404
+    query_part = url.split(";query=", 1)[1].split("?project=", 1)[0]
+    assert "/" not in query_part
+    assert "%2F" in query_part
 
 
 def test_bq_evidence_url_includes_control_and_resource():
     url = bq_evidence_url("aegis-8472", "aegis_evidence", "CP-9", "aegis-sql-demo")
     assert url.startswith("https://console.cloud.google.com/bigquery?project=aegis-8472")
     assert "CP-9" in url and "aegis-sql-demo" in url
+    assert "ws=!1m0" not in url
 
 
 # --- cardsV2 builder (pure) --------------------------------------------------
