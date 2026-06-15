@@ -8,7 +8,7 @@
   :root{
     --bg:#0d1117; --panel:#161b22; --panel2:#1c2230; --line:#30363d;
     --ink:#e6edf3; --muted:#9da7b3; --mono:#cdd9e5;
-    --pass:#3fb950; --fail:#f85149; --unknown:#d29922; --accent:#58a6ff; --headline:#bc8cff;
+    --pass:#3fb950; --fail:#f85149; --unknown:#d29922; --finding:#db6d28; --accent:#58a6ff; --headline:#bc8cff;
   }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);
@@ -29,7 +29,7 @@
   .badge{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;font-weight:600;
     padding:3px 8px;border-radius:6px;background:#21262d;border:1px solid var(--line);color:var(--mono)}
   .arrow{font-family:ui-monospace,monospace;font-size:13px;font-weight:600}
-  .arrow.fail{color:var(--fail)} .arrow.unknown{color:var(--unknown)}
+  .arrow.fail{color:var(--fail)} .arrow.unknown{color:var(--unknown)} .arrow.finding{color:var(--finding)}
   .ttl{font-weight:600;font-size:15px}
   .star{color:var(--headline);font-size:13px;border:1px solid #43355f;border-radius:20px;padding:2px 9px}
   .plain{color:var(--muted);font-size:13px;margin:8px 0 0}
@@ -48,6 +48,7 @@
   .chat{font-family:ui-monospace,monospace;color:var(--mono);background:#0b1f17;border:1px solid #1d3a2a;
     padding:6px 9px;border-radius:6px;display:inline-block}
   .chat.unknown{background:#241d0b;border-color:#3a2f1d}
+  .chat.finding{background:#2a1a0f;border-color:#3a2a1d}
   .det{font-size:12px;color:#e3c879;background:#241d0b;border:1px solid #3a2f1d;border-radius:6px;padding:8px 10px;margin-top:8px}
   footer{max-width:1080px;margin:30px auto 0;padding:0 28px;color:var(--muted);font-size:12px}
   kbd{font-family:ui-monospace,monospace;background:#21262d;border:1px solid var(--line);border-radius:4px;padding:1px 6px;font-size:12px}
@@ -99,6 +100,12 @@ const CONTROLS = [
    console:{label:'IAM & Admin → Audit Logs (aegis-app-nobackup-8472)', url:'https://console.cloud.google.com/iam-admin/audit?project=aegis-app-nobackup-8472'},
    chat:'AU-2 | aegis-app-nobackup-8472: PASS → FAIL',
    detective:'Also trips the log-match alert policy "Aegis — logging audit-config change detected" (metric aegis_auditconfig_changes) — a real-time detective alert independent of the collector.' },
+ { id:'au3_logtype', control:'AU-3', kind:'fail', arrow:'PASS → FAIL',
+   title:'Turn off Data Access audit logging on a regulated store',
+   plain:'Removes the DATA_READ/DATA_WRITE log types from a regulated project’s allServices audit config — audit records stop capturing data-plane access (AU-3 content gap). Same edit also flips data_access on the dashboard.',
+   target:'aegis-8472 (regulated host)',
+   console:{label:'IAM & Admin → Audit Logs (aegis-8472)', url:'https://console.cloud.google.com/iam-admin/audit?project=aegis-8472'},
+   chat:'AU-3 | aegis-8472: PASS → FAIL' },
  { id:'au6_exclusion', control:'AU-6', kind:'fail', arrow:'PASS → FAIL',
    title:'Add a silent exclusion to the org log sink',
    plain:'Adds an exclusion filter to the org sink so a class of logs is silently dropped from central aggregation.',
@@ -123,6 +130,30 @@ const CONTROLS = [
    target:'aegis-sql-demo (europe-west1)',
    console:{label:'Cloud SQL → aegis-sql-demo → Backups', url:'https://console.cloud.google.com/sql/instances/aegis-sql-demo/backups?project=aegis-8472'},
    chat:'CP-6 | aegis-sql-demo: PASS → FAIL' },
+ { id:'si4_metric', control:'SI-4', kind:'fail', arrow:'PASS → FAIL',
+   title:'Delete a high-risk-change detection rule',
+   plain:'Deletes the aegis_sink_deletions log-based metric — a required detective rule goes missing, so high-risk-change detection is incomplete.',
+   target:'aegis_sink_deletions (aegis-8472)',
+   console:{label:'Logging → Log-based Metrics', url:'https://console.cloud.google.com/logs/metrics?project=aegis-8472'},
+   chat:'SI-4 | aegis-8472: PASS → FAIL' },
+ { id:'cp9_disk', control:'CP-9', kind:'finding', arrow:'PASS → FINDING',
+   title:'Detach the snapshot schedule from a Compute disk',
+   plain:'Removes the snapshot-schedule policy from a demo disk — the disk is backup-eligible but unenrolled (a FINDING). Proves the alert pipeline covers Compute, not just Cloud SQL.',
+   target:'aegis-disk-demo (europe-west1-b)',
+   console:{label:'Compute Engine → Disks → aegis-disk-demo', url:'https://console.cloud.google.com/compute/disks?project=aegis-8472'},
+   chat:'CP-9 | aegis-disk-demo: PASS → FINDING' },
+ { id:'new_resource', control:'CP-9', kind:'fail', arrow:'auto-enroll → FAIL',
+   title:'Create a non-compliant Cloud SQL instance (auto-enroll)',
+   plain:'Creates a --no-backup Cloud SQL instance in a fleet project. The CAI feed auto-enrolls it and the scoped run records CP-9 FAIL — proving new resources are picked up automatically. Revert DELETES it (takes minutes — start early).',
+   target:'aegis-demo-newsql (aegis-app-nobackup-8472)',
+   console:{label:'Cloud SQL → Instances (aegis-app-nobackup-8472)', url:'https://console.cloud.google.com/sql/instances?project=aegis-app-nobackup-8472'},
+   chat:'CP-9 | aegis-demo-newsql: ABSENT → FAIL' },
+ { id:'new_resource_disk', control:'CP-9', kind:'finding', arrow:'auto-enroll → FINDING',
+   title:'Create an unscheduled Compute disk (fast auto-enroll)',
+   plain:'Creates a Compute disk with no snapshot schedule in a fleet project — the fast on-camera auto-enrollment beat. Auto-enrolls to a CP-9 FINDING (unenrolled). Revert DELETES it (seconds).',
+   target:'aegis-demo-newdisk (aegis-app-nobackup-8472)',
+   console:{label:'Compute Engine → Disks (aegis-app-nobackup-8472)', url:'https://console.cloud.google.com/compute/disks?project=aegis-app-nobackup-8472'},
+   chat:'CP-9 | aegis-demo-newdisk: ABSENT → FINDING' },
  { id:'lov_unknown', control:'CP-9', kind:'unknown', arrow:'FAIL → UNKNOWN', headline:true,
    title:'Loss of visibility — revoke the collector’s read',
    plain:'The headline beat: an attacker who can’t fix a FAIL tries to HIDE it by cutting the collector’s read. Aegis records UNKNOWN — never a synthesized PASS.',

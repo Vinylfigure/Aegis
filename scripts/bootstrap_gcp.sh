@@ -44,8 +44,16 @@ fi
 gcloud storage buckets update "gs://${BUCKET}" --versioning --project "$PROJECT"
 gcloud storage buckets update "gs://${BUCKET}" --retention-period=365d --project "$PROJECT" || true
 
-echo "[3/5] BigQuery index dataset (non-authoritative)..."
+echo "[3/5] BigQuery index dataset + evidence table (non-authoritative)..."
 bq --project_id="$PROJECT" --location="$REGION" mk --dataset --force "${PROJECT}:${DATASET}" >/dev/null || true
+# Flat navigation schema (verdicts are NEVER served from BQ — store.py is authoritative).
+# Idempotent: mk fails if the table exists (|| true); the ALTER then migrates an existing
+# table by ADDing resource_type if missing (additive → existing dashboard SELECTs unaffected).
+EVID_SCHEMA="run_id:STRING,control_id:STRING,project:STRING,region:STRING,resource_type:STRING,resource_id:STRING,collected_at:STRING,assessment:STRING,record_hash:STRING"
+bq --project_id="$PROJECT" mk --table "${PROJECT}:${DATASET}.evidence" "$EVID_SCHEMA" >/dev/null 2>&1 || true
+bq --project_id="$PROJECT" query --use_legacy_sql=false \
+  "ALTER TABLE \`${PROJECT}.${DATASET}.evidence\` ADD COLUMN IF NOT EXISTS resource_type STRING" \
+  >/dev/null 2>&1 || true
 
 echo "[4/5] Pub/Sub topic for run digests + alert fan-out..."
 gcloud pubsub topics describe "$TOPIC" --project "$PROJECT" >/dev/null 2>&1 || \

@@ -14,9 +14,22 @@
 #     operates on a THROWAWAY bucket only.
 #   * Reversible by design; each control's apply has a matching revert.
 #
+# DEPENDENCIES / ORDERING (so each beat starts from a known-good state):
+#   * Alerts fire ONLY on a transition INTO FAIL/UNKNOWN. Do a baseline run so the
+#     control reads PASS first, THEN apply. `revert` returns the verdict to PASS,
+#     which is a RECOVERY — SILENT by design (no Chat alert); confirm revert on the
+#     dashboard tile, not in Chat.
+#   * cp9_backups <-> cp6_colocate share aegis-sql-demo. cp6_colocate's
+#     --backup-location patch requires backups ENABLED — never run it while
+#     cp9_backups is applied. Revert one before applying the other.
+#   * lov_unknown needs the target's CP-9 to already be FAIL for a true FAIL->UNKNOWN
+#     arrow (aegis-app-noaudit-8472 is provisioned that way).
+#   * new_resource (Cloud SQL create/delete) takes MINUTES — start it early.
+#     new_resource_disk is the fast on-camera auto-enroll beat.
+#
 # Usage: bash scripts/demo_mutate.sh <control> apply|revert
-#   controls: cp9_backups au2_exempt au6_exclusion au94_iam
-#             au11_retention cp6_colocate lov_unknown
+#   controls: cp9_backups au2_exempt au3_logtype au6_exclusion au94_iam
+#             au11_retention cp6_colocate lov_unknown si4_metric
 #             cp9_disk new_resource new_resource_disk
 set -euo pipefail
 
@@ -39,6 +52,17 @@ AU2_PROJECT="${AEGIS_DEMO_AU2_PROJECT:-${AEGIS_PROJECT_C:-aegis-app-nobackup-847
 # Project whose collector read is revoked for the loss-of-visibility (UNKNOWN) beat.
 LOV_PROJECT="${AEGIS_DEMO_LOV_PROJECT:-${AEGIS_PROJECT_B:-aegis-app-noaudit-8472}}"
 COLLECTOR_EMAIL="${AEGIS_COLLECTOR_EMAIL:-aegis-collector@${PROJECT}.iam.gserviceaccount.com}"
+
+# Project whose allServices audit log types the au3_logtype beat edits. Defaults to the
+# host (regulated + DATA_READ/DATA_WRITE on), so the same edit flips BOTH AU-3 (audit
+# content) and data_access (eligible store with Data Access logging off).
+AU3_PROJECT="${AEGIS_DEMO_AU3_PROJECT:-${PROJECT}}"
+
+# Detective log-based metric the si4_metric beat deletes/recreates (SI-4). Definition
+# mirrors scripts/bootstrap_targets.sh so revert restores the exact metric.
+SI4_METRIC="${AEGIS_DEMO_SI4_METRIC:-aegis_sink_deletions}"
+SI4_METRIC_DESC="Logging sink deletions (export-pipeline tampering)"
+SI4_METRIC_FILTER='protoPayload.methodName="google.logging.v2.ConfigServiceV2.DeleteSink"'
 
 # Throwaway retention bucket for au11_retention (NEVER the real/locked buckets).
 DEMO_LOCK_SUFFIX="${AEGIS_DEMO_LOCK_SUFFIX:-demo}"
@@ -66,12 +90,15 @@ Usage: bash scripts/demo_mutate.sh <control> apply|revert
 Controls (each flips exactly one verdict; apply + revert):
   cp9_backups     CP-9 PASS->FAIL : disable Cloud SQL automated backups on ${FLEET_SQL}
   au2_exempt      AU-2 PASS->FAIL : add an exemptedMember (a test SA) to ${AU2_PROJECT} auditConfigs
+  au3_logtype     AU-3+data_access PASS->FAIL : remove DATA_READ/DATA_WRITE log types on ${AU3_PROJECT}
   au6_exclusion   AU-6 PASS->FAIL : add an exclusion filter to org sink ${ORG_SINK}
   au94_iam        AU-9(4) PASS->FAIL : add a non-priv test SA to gs://${CENTRAL_BUCKET} IAM
   au11_retention  AU-11 PASS->FAIL : lower retention <365d on THROWAWAY gs://${DEMO_LOCK_BUCKET}
   cp6_colocate    CP-6 PASS->FAIL : co-locate ${FLEET_SQL} backups in-region (europe-west1)
   lov_unknown     FAIL->UNKNOWN  : revoke collector SA cloudsql.viewer on ${LOV_PROJECT}
                                    (the "attacker turns FAIL into UNKNOWN" beat)
+  si4_metric      SI-4 PASS->FAIL : delete detective metric ${SI4_METRIC} on ${PROJECT}
+                                   (revert recreates it from the bootstrap definition)
   cp9_disk        CP-9 PASS->FINDING : detach snapshot policy ${SNAP_POLICY} from disk ${DEMO_DISK}
                                    (Compute parity — the alert pipeline covers disks too)
   new_resource    auto-enroll FAIL : create --no-backup Cloud SQL ${NEW_SQL} in ${NEW_RES_PROJECT}
@@ -96,14 +123,17 @@ esac
 do_cp9_backups() {
   if [[ "$ACTION" == "apply" ]]; then
     echo "[cp9_backups] apply: disabling automated backups on ${FLEET_SQL}..."
-    # validate: --no-backup disables automated backups (Playbook §2).
+    # validate: --no-backup disables automated backups (Playbook §2). PITR must be
+    # disabled in the SAME patch — GCP rejects backups-off while PITR stays on
+    # ("Point in time recovery must be disabled when backup is disabled").
     gcloud sql instances patch "$FLEET_SQL" --project "$FLEET_SQL_PROJECT" \
-      --no-backup --quiet
+      --no-backup --no-enable-point-in-time-recovery --quiet
   else
-    echo "[cp9_backups] revert: re-enabling automated backups on ${FLEET_SQL}..."
-    # validate: --backup + --backup-start-time re-enables automated backups.
+    echo "[cp9_backups] revert: re-enabling automated backups + PITR on ${FLEET_SQL}..."
+    # validate: --backup + --backup-start-time re-enables automated backups; PITR was
+    # ON pre-demo, so revert restores backups AND PITR together (mirrors apply).
     gcloud sql instances patch "$FLEET_SQL" --project "$FLEET_SQL_PROJECT" \
-      --backup --backup-start-time=03:00 --quiet
+      --backup --backup-start-time=03:00 --enable-point-in-time-recovery --quiet
   fi
 }
 
@@ -139,6 +169,42 @@ do_au2_exempt() {
     ' "$raw" > "$new"
   fi
   gcloud projects set-iam-policy "$AU2_PROJECT" "$new" >/dev/null
+}
+
+# ---------------------------------------------------------------------------
+# au3_logtype — remove/restore the DATA_READ + DATA_WRITE allServices audit log types
+# on a regulated project (default the host). AU-3 audit-content coverage requires the
+# required event-class log types ENABLED; dropping the Data Access types flips AU-3
+# PASS -> FAIL. Because the host is a regulated data store, the SAME edit also flips
+# data_access (eligible store with Data Access logging off) PASS -> FAIL — one beat,
+# two honest transitions. ADMIN_READ is left in place (AU-2 stays PASS). Reversible.
+# ---------------------------------------------------------------------------
+do_au3_logtype() {
+  local raw new
+  raw="${TMPDIR_POLICY}/aegis-demo-${AU3_PROJECT}-au3.json"
+  new="${TMPDIR_POLICY}/aegis-demo-${AU3_PROJECT}-au3.new.json"
+  command -v jq >/dev/null 2>&1 || { echo "ERROR: jq required for au3_logtype." >&2; exit 1; }
+  gcloud projects get-iam-policy "$AU3_PROJECT" --format=json > "$raw"
+  if [[ "$ACTION" == "apply" ]]; then
+    echo "[au3_logtype] apply: removing DATA_READ/DATA_WRITE log types from ${AU3_PROJECT} allServices -> AU-3 + data_access FAIL..."
+    jq '
+      .auditConfigs = ((.auditConfigs // []) | map(
+        if .service == "allServices" then
+          .auditLogConfigs = ((.auditLogConfigs // [])
+            | map(select(.logType != "DATA_READ" and .logType != "DATA_WRITE")))
+        else . end))
+    ' "$raw" > "$new"
+  else
+    echo "[au3_logtype] revert: restoring DATA_READ/DATA_WRITE log types on ${AU3_PROJECT} allServices..."
+    jq '
+      .auditConfigs = ((.auditConfigs // []) | map(
+        if .service == "allServices" then
+          .auditLogConfigs = (((.auditLogConfigs // [])
+            + [{"logType":"DATA_READ"},{"logType":"DATA_WRITE"}]) | unique_by(.logType))
+        else . end))
+    ' "$raw" > "$new"
+  fi
+  gcloud projects set-iam-policy "$AU3_PROJECT" "$new" >/dev/null
 }
 
 # ---------------------------------------------------------------------------
@@ -247,6 +313,28 @@ do_lov_unknown() {
 }
 
 # ---------------------------------------------------------------------------
+# si4_metric — delete/recreate a high-risk-change detective log-based metric (SI-4
+# PASS -> FAIL: a required detection rule goes missing). revert recreates the metric
+# with the SAME description + filter as scripts/bootstrap_targets.sh, so the detective
+# layer is restored exactly. Touches only this named metric, not the alert policies.
+# ---------------------------------------------------------------------------
+do_si4_metric() {
+  if [[ "$ACTION" == "apply" ]]; then
+    echo "[si4_metric] apply: deleting detective metric ${SI4_METRIC} on ${PROJECT} -> SI-4 FAIL..."
+    # validate: `gcloud logging metrics delete <name>` removes a log-based metric.
+    gcloud logging metrics delete "$SI4_METRIC" --project "$PROJECT" --quiet || \
+      echo "  (already absent)"
+  else
+    echo "[si4_metric] revert: recreating detective metric ${SI4_METRIC} on ${PROJECT}..."
+    # validate: --description/--log-filter spelling per `gcloud logging metrics create --help`.
+    gcloud logging metrics create "$SI4_METRIC" --project "$PROJECT" \
+      --description="$SI4_METRIC_DESC" --log-filter="$SI4_METRIC_FILTER" >/dev/null 2>&1 || \
+    gcloud logging metrics update "$SI4_METRIC" --project "$PROJECT" \
+      --description="$SI4_METRIC_DESC" --log-filter="$SI4_METRIC_FILTER" >/dev/null
+  fi
+}
+
+# ---------------------------------------------------------------------------
 # cp9_disk — detach/attach the snapshot-schedule policy on the host Compute disk
 # (CP-9 enrollment PASS -> FINDING). Proves the alert pipeline covers COMPUTE, not
 # just Cloud SQL. Reversible: revert re-attaches the same named policy.
@@ -315,11 +403,13 @@ do_new_resource_disk() {
 case "$CONTROL" in
   cp9_backups)       do_cp9_backups ;;
   au2_exempt)        do_au2_exempt ;;
+  au3_logtype)       do_au3_logtype ;;
   au6_exclusion)     do_au6_exclusion ;;
   au94_iam)          do_au94_iam ;;
   au11_retention)    do_au11_retention ;;
   cp6_colocate)      do_cp6_colocate ;;
   lov_unknown)       do_lov_unknown ;;
+  si4_metric)        do_si4_metric ;;
   cp9_disk)          do_cp9_disk ;;
   new_resource)      do_new_resource ;;
   new_resource_disk) do_new_resource_disk ;;

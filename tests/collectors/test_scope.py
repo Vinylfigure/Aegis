@@ -19,7 +19,7 @@ DISKT = "compute.googleapis.com/Disk"
 # (so gating is what's exercised; in-scope reads hit None → UNKNOWN, which is fine —
 # this test asserts WHICH sections ran, not their assessments).
 NONE_CLIENTS = dict.fromkeys(
-    ("storage", "crm", "logging_config", "monitoring", "logging_metrics", "iam", "orgpolicy")
+    ("storage", "crm", "logging_config", "monitoring", "logging_metrics")
 )
 
 
@@ -46,13 +46,13 @@ def test_audit_sink_scope_only_au6():
 def test_audit_project_scope_project_controls():
     recs = audit_logging.collect(CFG, "r", clients=dict(NONE_CLIENTS),
                                  scope={"asset_type": PROJECT})
-    assert {r.control_id for r in recs} == {"AU-2", "AU-3", "CM-5", "AU-5(2)", "SI-4"}
+    assert {r.control_id for r in recs} == {"AU-2", "AU-3", "AU-5(2)", "SI-4"}
 
 
 def test_audit_full_sweep_unchanged_when_no_scope():
     recs = audit_logging.collect(CFG, "r", clients=dict(NONE_CLIENTS), scope=None)
     assert {r.control_id for r in recs} == {
-        "AU-2", "AU-3", "AU-6", "AU-11", "SC-28(1)", "AU-9(4)", "AU-9(3)", "CM-5", "AU-5(2)", "SI-4"
+        "AU-2", "AU-3", "AU-6", "AU-11", "SC-28(1)", "AU-9(4)", "AU-9(3)", "AU-5(2)", "SI-4"
     }
 
 
