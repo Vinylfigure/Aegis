@@ -154,9 +154,9 @@ def test_group_controls_by_domain_uses_catalog():
 
 
 def test_filter_by_framework():
-    ids = ["AU-2", "CM-5", "CP-9"]  # CM-5 has no SOC2 ref
-    assert set(data.filter_by_framework(ids, "FedRAMP-High")) == {"AU-2", "CM-5", "CP-9"}
-    assert "CM-5" not in data.filter_by_framework(ids, "SOC 2")
+    ids = ["AU-2", "SC-28(1)", "CP-9"]  # SC-28(1) has no SOC2 ref
+    assert set(data.filter_by_framework(ids, "FedRAMP-High")) == {"AU-2", "SC-28(1)", "CP-9"}
+    assert "SC-28(1)" not in data.filter_by_framework(ids, "SOC 2")
 
 
 def test_coverage_matrix():

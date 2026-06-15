@@ -87,6 +87,7 @@
   <a href="#controls">5 · The 12 live beats</a>
   <a href="#detection">6 · Detection layer</a>
   <a href="#headline">7 · Headline: UNKNOWN</a>
+  <a href="#autodiscovery">8 · Add a resource (auto-discovery)</a>
   <h2>Reference</h2>
   <a href="#coverage">Control coverage (all 13)</a>
   <a href="#facts">Project / fleet facts</a>
@@ -146,6 +147,12 @@ gcloud config get-value project</div>
       Then sign into that account in a dedicated Chrome profile and use <b>only</b> that window when sharing your screen.
     </div>
     <p class="muted">Prefer not to set up a second account? You can present with one admin account, but be disciplined: keep billing/IAM-admin pages closed, and run mutations in a terminal that isn't mirrored on the shared screen.</p>
+    <div class="note">
+      <b>Demo test principal (required for <code>au2_exempt</code> + <code>au94_iam</code>).</b> Those two beats add a NAMED, non-privileged service account as the subject that flips the verdict. It is created idempotently by <code>bootstrap_targets.sh</code>; if you didn't run that, create it once:
+      <div class="cmd"><button class="cp">Copy</button>gcloud iam service-accounts create aegis-demo-tester --project aegis-8472 \
+  --display-name="Aegis demo test principal (au2_exempt + au94_iam beats)"</div>
+      Verify it exists: <code>gcloud iam service-accounts describe aegis-demo-tester@aegis-8472.iam.gserviceaccount.com --project aegis-8472</code>
+    </div>
   </section>
 
   <!-- 3 CONFIRM -->
@@ -211,13 +218,15 @@ gcloud config get-value project</div>
       <li><b>Auditor sampling</b>: pick the record, click <b>Pull &amp; verify</b> — the dashboard pulls the WORM object and re-computes its SHA-256 live (<code>hash_ok</code> shown before any verdict).</li>
     </ul>
     <div class="note good"><b>Least-privilege line.</b> "I'm viewing this as an org admin, but the dashboard reads evidence through its own <span class="pill">read-only</span> service account (<code>aegis-dashboard@</code>: BigQuery viewer + GCS object viewer) — it cannot mutate anything, and it re-verifies every record's hash on sample. You (admin) can change config; the dashboard cannot."</div>
-    <div class="note warn"><b>Timing.</b> Start the proxy <i>before</i> the beats. The first tile flip can take ~5–10s (collector run → verdict → dashboard refresh); use the dashboard's <b>Refresh</b> button after forcing a run.</div>
+    <div class="note warn"><b>Timing &amp; refresh.</b> Start the proxy <i>before</i> the beats. After you force a run, wait ~2–3s for the BigQuery index to catch up (streaming insert), then click the sidebar <b>“Refresh (clear cache)”</b> button — the dashboard caches navigation reads for 5 min, so without clearing it you may see the old verdict. The hash re-verification on <b>Pull &amp; verify</b> is never cached.</div>
+    <div class="note good"><b>Alerts are transition-only — say this out loud.</b> A Chat alert fires <i>once</i>, on the change <i>into</i> FAIL/UNKNOWN/FINDING. Re-running the collector while a verdict is steady is <b>silent</b> (no repeat alerts), and a revert (recovery to PASS) is <b>silent</b> too. The dashboard always shows the <i>current</i> state; Chat shows the <i>events</i>. So "no new alert" during a steady run is correct behaviour, not a bug.</div>
   </section>
 
   <!-- 5 CONTROLS -->
   <section id="controls">
     <h2 class="sec">5 · The 12 live beats</h2>
     <p class="muted">Each flips a verdict and is fully reversible. Cards are generated from the same control list the copy-panel uses. For the controls that have <i>no</i> live beat (verify-only), see <a href="#coverage">Control coverage</a> below.</p>
+    <div class="note warn"><b>Two beats are NOT auto-triggered.</b> The CAI feed emits change events for buckets, sinks, projects, Cloud SQL instances and disks — but <b>not</b> for log-based metrics or for a brand-new bucket. So <code>si4_metric</code> (deletes a metric) and <code>au11_retention</code> (creates a throwaway bucket) won't be picked up by the event-driven trigger. After applying either, <b>force a full collector run</b>: <code>gcloud run jobs execute aegis-collector --region europe-west1 --project aegis-8472</code>. (Doing a forced full run after every beat is the safe default anyway.)</div>
     <div id="controlCards"></div>
   </section>
 
@@ -239,9 +248,9 @@ gcloud config get-value project</div>
   <section id="headline">
     <h2 class="sec">7 · The headline beat — turning FAIL into UNKNOWN</h2>
     <div class="note head">
-      <p><b>The story:</b> an attacker who can't fix a failing control might try to <i>hide</i> it by cutting off the thing that watches it. <code>lov_unknown</code> revokes the collector's read (<code>roles/cloudsql.viewer</code>) on one project. A naive scanner would now report PASS (it sees nothing wrong). Aegis records <span class="pill unknown">UNKNOWN</span> — never a synthesized PASS — and fires a high-severity loss-of-visibility alert.</p>
-      <p class="muted">This is the differentiator: <b>UNKNOWN is first-class</b>. Save it for last; it's the most memorable beat for a security audience.</p>
-      <p><b>Expected Chat line:</b> <span class="chat unknown">CP-9 | aegis-app-noaudit-8472: FAIL → UNKNOWN ⚠ loss-of-visibility</span></p>
+      <p><b>The story:</b> an attacker who can't fix a failing control might try to <i>hide</i> it by cutting off the thing that watches it. <code>lov_unknown</code> denies the collector's Cloud SQL read (an <b>IAM Deny policy</b>) on <code>aegis-app-nobackup-8472</code> — a project whose database is already CP-9 FAIL (no backups). A naive scanner would now report PASS (it sees nothing wrong). Aegis records <span class="pill unknown">UNKNOWN</span> — never a synthesized PASS — and fires a high-severity loss-of-visibility alert.</p>
+      <p class="muted">This is the differentiator: <b>UNKNOWN is first-class</b>. Save it for last; it's the most memorable beat for a security audience. <b>Mechanism note:</b> the collector reads fleet projects via a <i>folder-level</i> grant, so a project-level role revoke would be a no-op — an IAM Deny policy is what actually blinds one project. IAM Deny can take a few minutes to propagate, so <b>rehearse this beat</b> and prefer applying it early (then show the steady UNKNOWN) rather than waiting on live propagation.</p>
+      <p><b>Expected Chat line:</b> <span class="chat unknown">CP-9 | aegis-app-nobackup-8472: FAIL → UNKNOWN ⚠ loss-of-visibility</span></p>
     </div>
   </section>
 
@@ -265,7 +274,36 @@ gcloud config get-value project</div>
       <tr><td><b>CP-9(8)</b></td><td>Backups encrypted to the org standard</td><td><span class="pill unknown">verify-only</span></td><td>Steady PASS — FIPS-validated, CMEK not required by the demo org param. Show on the dashboard.</td></tr>
       <tr><td><b>CP-6</b></td><td>Backups region-separated from primary (offsite)</td><td><span class="pill pass">live</span> <code>cp6_colocate</code></td><td>Apply → Chat <span class="chat fail">CP-6 | aegis-sql-demo: PASS → FAIL</span>. <b>Needs backups enabled</b> — don't run while <code>cp9_backups</code> is applied.</td></tr>
     </table>
-    <div class="note"><b>Headline beat sits on CP-9:</b> <code>lov_unknown</code> revokes the collector's read on <code>aegis-app-noaudit-8472</code> → <span class="chat unknown">CP-9 | aegis-app-noaudit-8472: FAIL → UNKNOWN</span> (see section 7).</div>
+    <div class="note"><b>Headline beat sits on CP-9:</b> <code>lov_unknown</code> IAM-denies the collector's Cloud SQL read on <code>aegis-app-nobackup-8472</code> → <span class="chat unknown">CP-9 | aegis-app-nobackup-8472: FAIL → UNKNOWN</span> (see section 7).</div>
+  </section>
+
+  <!-- 8 AUTO-DISCOVERY -->
+  <section id="autodiscovery">
+    <h2 class="sec">8 · Add a resource → it's discovered automatically</h2>
+    <p class="muted">Aegis has <b>no per-resource config</b>. Two mechanisms keep coverage current as the org grows — show either on request to prove "auditors can sample any project/region/time and the evidence is already there."</p>
+    <table>
+      <tr><th>Mechanism</th><th>What it does</th></tr>
+      <tr><td><b>Event-driven</b> (real-time)</td><td>A Cloud Asset Inventory (CAI) feed watches <code>storage Bucket</code>, <code>logging LogSink</code>, <code>sqladmin Instance</code>, <code>compute Disk</code>, <code>resourcemanager Project</code> across the boundary → publishes to Pub/Sub → <code>aegis-trigger</code> (Cloud Run) debounces (~120s) and fires a <b>scoped</b> collector run on just the changed asset.</td></tr>
+      <tr><td><b>Scheduled full sweep</b> (floor)</td><td>Cloud Scheduler runs the collector hourly (<code>0 * * * *</code>) over the whole boundary — the completeness backstop if a feed event is ever missed.</td></tr>
+    </table>
+
+    <h3>Add a brand-new resource (live, on-camera)</h3>
+    <p>The fastest demo of auto-enrollment is the built-in beat — it creates a non-compliant resource in a fleet project, the feed auto-enrolls it, and a verdict + Chat alert appear with no extra config:</p>
+    <div class="cmd"><button class="cp">Copy</button>bash scripts/demo_mutate.sh new_resource_disk apply   # unscheduled Compute disk (seconds)</div>
+    <div class="cmd"><button class="cp">Copy</button>bash scripts/demo_mutate.sh new_resource apply        # --no-backup Cloud SQL (minutes — start early)</div>
+    <p class="muted">Within the debounce window you'll see <span class="chat finding">CP-9 | aegis-demo-newdisk: ABSENT → FINDING</span> (disk) / <span class="chat fail">CP-9 | aegis-demo-newsql: ABSENT → FAIL</span> (SQL). Revert <b>deletes</b> the resource. To do it by hand instead, create any disk/instance in a boundary project and watch the same path.</p>
+    <p><b>Verify it was picked up:</b></p>
+    <div class="cmd"><button class="cp">Copy</button>bq query --use_legacy_sql=false "SELECT control_id, resource_id, assessment, run_id FROM \`aegis-8472.aegis_evidence.evidence\` WHERE resource_id LIKE '%newdisk%' ORDER BY run_id DESC LIMIT 5"</div>
+    <p class="muted">…then clear-cache the dashboard and the new resource appears in the <b>Asset inventory</b> and <b>Coverage &amp; discovery</b> (first-seen) views.</p>
+
+    <h3>Add a brand-new <i>project</i> to the boundary</h3>
+    <ol>
+      <li>Create it under the boundary folder: <code>gcloud projects create &lt;id&gt; --folder=61123933329</code></li>
+      <li>Link billing + enable the API surface (Cloud SQL / Compute / Logging / CAI etc.).</li>
+      <li><b>No IAM step needed</b> — the collector's read roles are granted at the <i>folder</i> level, so any project dropped into the folder inherits them. (This is also why <code>lov_unknown</code> needs an IAM Deny, not a revoke.)</li>
+      <li>The next feed event or the hourly sweep enumerates it; its resources appear in BigQuery + the dashboard with no per-project config.</li>
+    </ol>
+    <div class="note good"><b>Completeness, not just discovery.</b> Each run reconciles two independent enumerations (CAI vs list-API). If they disagree, the run is <code>incomplete</code> and alerts — so a missed resource is itself a finding, never a silent gap.</div>
   </section>
 
   <!-- FACTS -->
@@ -275,8 +313,8 @@ gcloud config get-value project</div>
       <tr><th>Thing</th><th>Value</th></tr>
       <tr><td>Host project</td><td><code>aegis-8472</code> · org <code>681788728139</code> · region <code>europe-west1</code></td></tr>
       <tr><td>Fleet — compliant</td><td><code>aegis-8472</code> (audit ON, backups ON)</td></tr>
-      <tr><td>Fleet — audit OFF</td><td><code>aegis-app-noaudit-8472</code> (lov_unknown target)</td></tr>
-      <tr><td>Fleet — backups OFF</td><td><code>aegis-app-nobackup-8472</code> (au2_exempt target)</td></tr>
+      <tr><td>Fleet — audit OFF</td><td><code>aegis-app-noaudit-8472</code> (audit OFF — steady AU-2 FAIL subject)</td></tr>
+      <tr><td>Fleet — backups OFF</td><td><code>aegis-app-nobackup-8472</code> (backups OFF — CP-9 FAIL; <code>au2_exempt</code> + <code>lov_unknown</code> target)</td></tr>
       <tr><td>Evidence (WORM)</td><td><code>gs://aegis-evidence-aegis-8472</code></td></tr>
       <tr><td>BigQuery index</td><td><code>aegis-8472.aegis_evidence.evidence</code> (verdict column = <code>assessment</code>)</td></tr>
       <tr><td>Central logs / org sink</td><td><code>gs://aegis-central-logs-aegis-8472</code> · sink <code>aegis-org-sink</code></td></tr>
@@ -413,13 +451,13 @@ const CONTROLS=[
    verify:"gcloud compute disks describe aegis-demo-newdisk --zone=europe-west1-b --project aegis-app-nobackup-8472 --format='value(name)'",
    chat:'CP-9 | aegis-demo-newdisk: ABSENT → FINDING' },
  { id:'lov_unknown', control:'CP-9', kind:'unknown', arrow:'FAIL → UNKNOWN', headline:true,
-   name:'Loss of visibility — revoke the collector’s read',
-   plain:'The headline beat: revoke the collector’s cloudsql.viewer on one project. Aegis records UNKNOWN — never a synthesized PASS — and flags loss-of-visibility.',
-   target:'aegis-app-noaudit-8472',
-   raw:"gcloud projects remove-iam-policy-binding aegis-app-noaudit-8472 --member='serviceAccount:aegis-collector@aegis-8472.iam.gserviceaccount.com' --role='roles/cloudsql.viewer' --condition=None",
-   consoles:[{label:'IAM & Admin → IAM (aegis-app-noaudit-8472)', url:'https://console.cloud.google.com/iam-admin/iam?project=aegis-app-noaudit-8472'}],
-   verify:"gcloud projects get-iam-policy aegis-app-noaudit-8472 --flatten='bindings[].members' --filter='bindings.role:roles/cloudsql.viewer' --format='value(bindings.members)'",
-   chat:'CP-9 | aegis-app-noaudit-8472: FAIL → UNKNOWN ⚠ loss-of-visibility' },
+   name:'Loss of visibility — IAM-deny the collector’s read',
+   plain:'The headline beat: attach an IAM Deny policy that blocks the collector’s Cloud SQL read on aegis-app-nobackup-8472 (its DB is already CP-9 FAIL). Aegis records UNKNOWN — never a synthesized PASS — and flags loss-of-visibility. A project-level role revoke would be a no-op here because the collector reads via a folder-level grant; a Deny policy overrides the inherited allow. IAM Deny can take a few minutes to propagate — rehearse it / apply early.',
+   target:'aegis-app-nobackup-8472',
+   raw:"bash scripts/demo_mutate.sh lov_unknown apply  # creates an IAM Deny policy 'aegis-lov-deny' denying cloudsql.instances.list/get + backupRuns.list to the collector SA on aegis-app-nobackup-8472",
+   consoles:[{label:'IAM & Admin → Deny (aegis-app-nobackup-8472)', url:'https://console.cloud.google.com/iam-admin/iam?project=aegis-app-nobackup-8472'}],
+   verify:"gcloud iam policies list-revisions aegis-lov-deny --attachment-point='cloudresourcemanager.googleapis.com/projects/aegis-app-nobackup-8472' --kind=denypolicies",
+   chat:'CP-9 | aegis-app-nobackup-8472: FAIL → UNKNOWN ⚠ loss-of-visibility' },
 ];
 
 function cmdBlock(text){

@@ -28,6 +28,22 @@ if ! command -v jq >/dev/null 2>&1; then
 fi
 
 # ---------------------------------------------------------------------------
+# Demo test principal: a NAMED, non-privileged service account used ONLY as the
+# subject of the au2_exempt + au94_iam demo beats (added as an exemptedMember /
+# given a broad bucket read so the verdict visibly flips). It is NEVER granted any
+# real privilege and exists only so demo_mutate.sh has a concrete principal to name.
+TEST_SA_ID="${AEGIS_DEMO_TEST_SA_ID:-aegis-demo-tester}"
+TEST_SA_EMAIL="${TEST_SA_ID}@${PROJECT}.iam.gserviceaccount.com"
+echo "[0/3] Demo test principal ${TEST_SA_EMAIL} (idempotent)..."
+if gcloud iam service-accounts describe "$TEST_SA_EMAIL" --project "$PROJECT" >/dev/null 2>&1; then
+  echo "      ${TEST_SA_EMAIL} already exists — skipping create."
+else
+  gcloud iam service-accounts create "$TEST_SA_ID" --project "$PROJECT" \
+    --display-name="Aegis demo test principal (au2_exempt + au94_iam beats)"
+  echo "      created ${TEST_SA_EMAIL}."
+fi
+
+# ---------------------------------------------------------------------------
 echo "[1/3] Data Access audit configs (ADMIN_READ/DATA_READ/DATA_WRITE) for allServices..."
 # AU-2/AU-12: enable Data Access logging for every service on the project. Done via
 # the read-modify-write IAM policy pattern. Idempotent: we only set-iam-policy if the

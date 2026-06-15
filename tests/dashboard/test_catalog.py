@@ -16,7 +16,7 @@ def test_every_entry_has_core_metadata():
 
 def test_frameworks_for():
     assert catalog.frameworks_for("AU-2") == ["FedRAMP-High", "SOC 2"]
-    assert catalog.frameworks_for("CM-5") == ["FedRAMP-High"]  # no SOC2 ref
+    assert catalog.frameworks_for("SC-28(1)") == ["FedRAMP-High"]  # no SOC2 ref
     assert catalog.frameworks_for("does-not-exist") == []
 
 
