@@ -106,7 +106,7 @@ def main() -> None:
     if view == "Executive health":
         health.render(config, records, recon, latest_age, _durations(config), pnames)
     elif view == "Auditor sampling":
-        sampling.render(config, runs, records)
+        sampling.render(config, records)
     elif view == "Operational inventory":
         osi.render(config, records, _first_seen(config), recon, pnames)
     else:
