@@ -36,6 +36,11 @@ def _recon(_config, run_id):
     return data.load_run_object(_config, run_id, "reconciliation")
 
 
+@st.cache_data(ttl=300)
+def _durations(_config):
+    return data.compliance_duration(_config)
+
+
 def _run_state(recon: dict | None, records: list[dict]) -> str:
     if recon is None:
         return "—"
@@ -92,7 +97,7 @@ def main() -> None:
         recon = {**recon, "_run_state": _run_state(recon, records)}
 
     if view == "Executive health":
-        health.render(config, records, recon, latest_age)
+        health.render(config, records, recon, latest_age, _durations(config))
     elif view == "Auditor sampling":
         sampling.render(config, runs, sorted({r["control_id"] for r in records}))
     elif view == "Operational inventory":

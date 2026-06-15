@@ -12,6 +12,7 @@ fields it actually carries.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 DOMAIN_AUDIT = "Audit Logging & Retention Integrity"
@@ -245,6 +246,71 @@ FIELD_LABELS: dict[str, tuple[str, callable]] = {
     "row_count_match": ("Row-count integrity", _yesno),
     "row_count_unverified": ("Row-count unverified", _yesno),
 }
+
+
+# resource.type → auditor-friendly label (what the resource IS).
+TYPE_LABELS: dict[str, str] = {
+    "sqladmin.Instance": "Cloud SQL instance",
+    "compute.Disk": "Compute disk",
+    "restore_test": "Restore test",
+    "project_audit_config": "Project audit config",
+    "data_access_config": "Data Access logging config",
+    "audit_content_config": "Audit content config",
+    "preventive_guardrails": "Preventive guardrails (IAM Deny / Org Policy)",
+    "monitoring_alert_policy": "Monitoring alert policy",
+    "logging_metric": "Log-based detection metric",
+    "logging_org_sink": "Organization log sink",
+    "logging_sink_destination": "Central log bucket",
+    "evidence_store": "Evidence bucket (WORM)",
+}
+
+
+def type_label(resource_type: str) -> str:
+    """Friendly label for a resource.type; falls back to the raw type."""
+    return TYPE_LABELS.get(resource_type, resource_type or "resource")
+
+
+# Per-resource-type audit-log targeting: how to find the CHANGE events (who/when) for a
+# resource in Cloud Audit Admin Activity logs. `gcp_resource_type` narrows the Logs
+# Explorer/API filter; `methods` is a regex of the mutating methods that flip the control.
+# Project-level config objects key off SetIamPolicy on the project rather than a name.
+_AUDIT_TARGET: dict[str, dict] = {
+    "sqladmin.Instance": {"gcp_resource_type": "cloudsql_database",
+                          "methods": "cloudsql.instances.(update|patch|create|delete)"},
+    "compute.Disk": {"gcp_resource_type": "gce_disk",
+                     "methods": "(compute.disks|compute.resourcePolicies|compute.snapshots).*"},
+    "logging_sink_destination": {"gcp_resource_type": "gcs_bucket",
+                                 "methods": "storage.(buckets|setIamPermissions).*"},
+    "evidence_store": {"gcp_resource_type": "gcs_bucket",
+                       "methods": "storage.(buckets|setIamPermissions).*"},
+    "logging_org_sink": {"gcp_resource_type": "logging_sink",
+                         "methods": ".*(sink|Sink).*"},
+}
+# Project-config controls: the relevant change is an IAM/auditConfig SetIamPolicy on the project.
+_PROJECT_CONFIG_TYPES = {
+    "project_audit_config", "data_access_config", "audit_content_config",
+    "preventive_guardrails", "monitoring_alert_policy", "logging_metric",
+}
+
+
+def audit_log_filter(project: str, region: str, resource_id: str, resource_type: str) -> str:
+    """A Cloud Audit (Admin Activity) log filter for a resource's CHANGE events.
+
+    Used both for the in-dashboard Cloud Logging read and the Logs Explorer deep-link, so
+    the console shows exactly what the dashboard summarizes (who/when/method).
+    """
+    activity = f'logName="projects/{project}/logs/cloudaudit.googleapis.com%2Factivity"'
+    if resource_type in _PROJECT_CONFIG_TYPES:
+        # config lives in project IAM/auditConfig — the change is a SetIamPolicy.
+        return f'{activity}\nprotoPayload.methodName=~"SetIamPolicy|.*[Ss]ink.*|.*[Mm]etric.*"'
+    name = resource_id.replace("gs://", "")
+    tgt = _AUDIT_TARGET.get(resource_type)
+    parts = [activity]
+    if name and name != "*":  # "*" is a synthetic whole-list-failure id — no resource filter
+        parts.append(f'protoPayload.resourceName=~"{re.escape(name)}$"')
+    if tgt:
+        parts.append(f'protoPayload.methodName=~"{tgt["methods"]}"')
+    return "\n".join(parts)
 
 
 def render_config(raw_observation: dict) -> list[tuple[str, str]]:

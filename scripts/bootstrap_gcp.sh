@@ -75,8 +75,10 @@ gcloud storage buckets add-iam-policy-binding "gs://${BUCKET}" \
   --member "serviceAccount:${ADMIN_EMAIL}" --role roles/storage.admin \
   --project "$PROJECT" >/dev/null
 
-echo "      dashboard → READ-ONLY: BQ navigation (query) + GCS evidence read (no write/delete)"
-for ROLE in roles/bigquery.dataViewer roles/bigquery.jobUser; do
+echo "      dashboard → READ-ONLY: BQ navigation (query) + GCS evidence read + audit-log viewer"
+# logging.viewer lets the dashboard read Admin Activity logs (who changed a resource, when)
+# for the audit-trail drill-down — read-only; never private/Data Access logs.
+for ROLE in roles/bigquery.dataViewer roles/bigquery.jobUser roles/logging.viewer; do
   gcloud projects add-iam-policy-binding "$PROJECT" \
     --member "serviceAccount:${DASHBOARD_EMAIL}" --role "$ROLE" --condition=None >/dev/null
 done

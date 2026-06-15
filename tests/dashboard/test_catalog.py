@@ -38,6 +38,27 @@ def test_render_config_surfaces_errors_never_hides_unknown():
     assert cfg == [("Read error", "PermissionDenied")]
 
 
+def test_type_label_friendly_and_fallback():
+    assert catalog.type_label("sqladmin.Instance") == "Cloud SQL instance"
+    assert catalog.type_label("compute.Disk") == "Compute disk"
+    assert catalog.type_label("weird.Type") == "weird.Type"  # fallback to raw
+
+
+def test_audit_log_filter_resource_vs_project_config():
+    import re
+    sql = catalog.audit_log_filter("p", "europe-west1", "aegis-sql-demo", "sqladmin.Instance")
+    assert 'cloudaudit.googleapis.com%2Factivity' in sql
+    assert f'resourceName=~"{re.escape("aegis-sql-demo")}$"' in sql  # name is regex-escaped
+    assert "cloudsql.instances" in sql
+    cfg = catalog.audit_log_filter("p", "global", "p", "project_audit_config")
+    assert "SetIamPolicy" in cfg  # project-config keys off IAM change, not a resource name
+
+
+def test_audit_log_filter_skips_wildcard_id():
+    sql = catalog.audit_log_filter("p", "global", "*", "sqladmin.Instance")
+    assert "resourceName" not in sql  # synthetic "*" id → no (invalid) resource regex
+
+
 @pytest.mark.parametrize("raw,label,value", [
     ({"retained_copies": 3}, "Retained copies", "3"),
     ({"pitr": True}, "Point-in-time recovery", "yes"),
