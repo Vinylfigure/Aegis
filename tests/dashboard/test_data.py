@@ -181,13 +181,21 @@ def test_bq_console_link_encodes_sql_and_project():
     link = data.bq_console_link("aegis-8472", "SELECT * FROM `t` WHERE x = 'y'")
     assert link.startswith("https://console.cloud.google.com/bigquery?project=aegis-8472")
     assert "SELECT%20%2A%20FROM" in link  # url-encoded
+    assert "ws=!1m0" not in link  # the empty-workspace token suppressed the prefilled SQL
 
 
 def test_logs_explorer_link():
-    link = data.logs_explorer_link("aegis-8472", 'logName="x"\nseverity>=DEFAULT')
+    log_filter = 'logName="projects/aegis-8472/logs/cloudaudit.googleapis.com%2Factivity"'
+    link = data.logs_explorer_link("aegis-8472", log_filter)
     assert link.startswith("https://console.cloud.google.com/logs/query;query=")
     assert link.endswith("?project=aegis-8472")
     assert "logName%3D" in link  # url-encoded filter
+    # The filter's path slashes must be encoded, not left literal — unencoded slashes in
+    # the ;query= matrix segment make the console SPA router 404 ("URL not found").
+    query_part = link.split(";query=", 1)[1].split("?project=", 1)[0]
+    assert "/" not in query_part
+    assert "%2F" in query_part  # real path slashes
+    assert "%252F" in query_part  # the literal %2F in the logName, double-encoded
 
 
 def test_audit_events_parses_principal_method_timestamp():
