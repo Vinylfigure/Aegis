@@ -78,7 +78,9 @@ def logs_explorer_url(project: str, resource_id: str) -> str:
         f'logName="projects/{project}/logs/cloudaudit.googleapis.com%2Factivity" '
         f'AND protoPayload.resourceName:"{needle}"'
     )
-    return f"https://console.cloud.google.com/logs/query;query={quote(query)}?project={project}"
+    # safe="" so the filter's path slashes are encoded — unencoded slashes inside the
+    # ;query= matrix segment make the console SPA router 404 ("URL not found").
+    return f"https://console.cloud.google.com/logs/query;query={quote(query, safe='')}?project={project}"
 
 
 def bq_evidence_url(project: str, dataset: str, control_id: str, resource_id: str) -> str:
@@ -89,7 +91,7 @@ def bq_evidence_url(project: str, dataset: str, control_id: str, resource_id: st
         f"WHERE control_id='{control_id}' AND resource_id='{resource_id}' "
         "ORDER BY run_id DESC LIMIT 20"
     )
-    return f"https://console.cloud.google.com/bigquery?project={project}&ws=!1m0&sql={quote(sql)}"
+    return f"https://console.cloud.google.com/bigquery?project={project}&sql={quote(sql, safe='')}"
 
 
 # --- Google Chat cardsV2 (pure) ---------------------------------------------

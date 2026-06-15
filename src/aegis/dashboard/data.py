@@ -404,8 +404,11 @@ def logs_explorer_link(project: str, log_filter: str) -> str:
     """Cloud Logging 'Logs Explorer' deep-link pre-filtered to a resource's audit entries."""
     import urllib.parse
 
+    # safe="" so the filter's path slashes are encoded too — otherwise the console SPA
+    # router reads them as path separators inside the ;query= matrix segment and 404s
+    # ("URL not found"). After its single decode the filter text is reconstructed exactly.
     return (f"https://console.cloud.google.com/logs/query;"
-            f"query={urllib.parse.quote(log_filter)}?project={project}")
+            f"query={urllib.parse.quote(log_filter, safe='')}?project={project}")
 
 
 def audit_events(config: Config, *, project: str, region: str, resource_id: str,
@@ -583,7 +586,7 @@ def bq_console_link(project: str, sql: str) -> str:
     """A BigQuery console deep-link that opens the given SQL pre-filled."""
     import urllib.parse
 
-    return f"{BQ_CONSOLE}?project={project}&ws=!1m0&sql={urllib.parse.quote(sql)}"
+    return f"{BQ_CONSOLE}?project={project}&sql={urllib.parse.quote(sql, safe='')}"
 
 
 # --- GCS WORM verification (AUTHORITATIVE; never cached) ----------------------
