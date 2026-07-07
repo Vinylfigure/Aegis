@@ -6,7 +6,7 @@
 # Provisions org-level READ access for the collector SA + the org AGGREGATED log
 # sink (AU-6(3)/(4), AU-9(2) — export all children to a central destination):
 #   * collector SA -> org-level viewer roles (asset/logging/monitoring/browser)
-#   * demo-operator@example.com -> roles/logging.admin at the org (to create the org sink)
+#   * $AEGIS_LOG_ADMIN -> roles/logging.admin at the org (to create the org sink)
 #   * a central GCS log destination bucket (versioned + 365d retention, UNLOCKED)
 #   * an org aggregated sink (include-children, NO exclusions) -> central bucket
 #   * the sink writer identity -> objectCreator on the central bucket
@@ -20,7 +20,7 @@ REGION="${AEGIS_REGION:-europe-west1}"
 ORG_ID="${AEGIS_ORG_ID:-000000000000}"
 COLLECTOR_SA="aegis-collector"
 COLLECTOR_EMAIL="${AEGIS_COLLECTOR_EMAIL:-${COLLECTOR_SA}@${PROJECT}.iam.gserviceaccount.com}"
-LOG_ADMIN="${AEGIS_LOG_ADMIN:-demo-operator@example.com}"
+LOG_ADMIN="${AEGIS_LOG_ADMIN:?Set AEGIS_LOG_ADMIN to the org logging-admin email (e.g. AEGIS_LOG_ADMIN=you@example.com)}"
 CENTRAL_BUCKET="${AEGIS_CENTRAL_LOG_BUCKET:-aegis-central-logs-${PROJECT}}"
 ORG_SINK="${AEGIS_ORG_SINK:-aegis-org-sink}"
 
