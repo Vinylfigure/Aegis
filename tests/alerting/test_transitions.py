@@ -142,7 +142,7 @@ def test_build_chat_card_renders_who_when_control_and_links():
         "resource_type": "sql", "resource_id": "aegis-sql-demo",
         "reason": "backups disabled", "collected_at": "2026-06-15T01:49:01Z"}}
     actors = {"CP-9|sql|aegis-sql-demo": {
-        "principalEmail": "joe@yourvilly.com", "methodName": "cloudsql.instances.update",
+        "principalEmail": "admin@example.com", "methodName": "cloudsql.instances.update",
         "timestamp": "2026-06-15T01:48:00Z"}}
 
     body = build_chat_card("run-9", transitions, records, actors, _ctx())
@@ -150,7 +150,7 @@ def test_build_chat_card_renders_who_when_control_and_links():
 
     assert body["thread"]["threadKey"] == "run-9"
     assert "CP-9" in blob and "aegis-sql-demo" in blob
-    assert "joe@yourvilly.com" in blob                    # who
+    assert "admin@example.com" in blob                    # who
     assert "cloudsql.instances.update" in blob            # method
     assert "backups disabled" in blob                     # reason
     assert "console.cloud.google.com/logs/query" in blob  # logs link
