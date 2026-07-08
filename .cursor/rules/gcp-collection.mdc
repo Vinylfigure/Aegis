@@ -4,7 +4,7 @@ globs: ["src/aegis/collectors/**/*.py", "src/aegis/discovery/**/*.py"]
 alwaysApply: false
 ---
 
-# GCP collection patterns (PRD §2, §6, §10.10; graded: Reliability + Scalability)
+# GCP collection patterns (PRD §2, §6, §10.10 — reliability + scalability)
 
 All collection is **read-only and idempotent**. Follow these patterns for every GCP read:
 

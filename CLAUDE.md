@@ -13,7 +13,7 @@ GCP. See `AGENTS.md` for the full list — those rules bind you.
 ## Build harness (this repo)
 - **Skills:** `scaffold-collector` (new collector + verdict + tests + metadata),
   `verify-gcp` (connection check + idempotent provisioning), `ai-build-log` (keep
-  `docs/AI_BUILD_LOG.md` current — the graded "AI leverage" demo story).
+  `docs/AI_BUILD_LOG.md` current — the AI-assisted build story).
 - **Subagents:** `collector-builder` (writes a collector), `verifier` (independent
   purity / re-performance / UNKNOWN audit — build-time SoD).
 - **Hooks** (`.claude/hooks/`, wired in `.claude/settings.json`):

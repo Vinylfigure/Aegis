@@ -5,7 +5,7 @@ description: Verify the Aegis GCP connection and (optionally) provision the demo
 
 # Verify (and provision) the GCP connection
 
-Aegis targets project **`aegis-8472`** (org `example.com`). Everything runs in GCP —
+Aegis targets project **`aegis-8472`** (org id from `AEGIS_ORG_ID`, see `.env.example`). Everything runs in GCP —
 collectors as Cloud Run Jobs, dashboard as a Cloud Run Service. No localhost dependency.
 
 ## 1. Verify (read-only — always safe)

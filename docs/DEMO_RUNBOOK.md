@@ -1,14 +1,12 @@
 # Aegis — Live Alert Demo Runbook
 
-The on-camera "config change → evidence flips → Google Chat alert → revert" loop, driven
+The live "config change → evidence flips → Google Chat alert → revert" loop, driven
 by the single allowlisted script `scripts/demo_mutate.sh <control> apply|revert`. Each
 control flips **exactly one** verdict; the org CAI feed → `aegis-trigger` → scoped collector
 run records the new verdict, `compute_transitions` emits the transition, and
 `alert_transitions` POSTs it to Google Chat. Revert restores the prior state.
 
-This is the scripted companion to `Aegis_Demo_Mutation_Playbook.md` (which has the broader,
-illustrative manual `gcloud` for every logged element). The table below is the reviewed,
-reversible subset wired into `demo_mutate.sh`.
+The table below is the reviewed, reversible set wired into `demo_mutate.sh`.
 
 ## How to run the demo
 
@@ -43,7 +41,7 @@ reversible subset wired into `demo_mutate.sh`.
 | `lov_unknown` | `bash scripts/demo_mutate.sh lov_unknown apply` | **FAIL → UNKNOWN** (collector loses read; never silent PASS) | `CP-9 \| <LOV_PROJECT>: FAIL → UNKNOWN ⚠ loss-of-visibility` | `bash scripts/demo_mutate.sh lov_unknown revert` |
 | `cp9_disk` | `bash scripts/demo_mutate.sh cp9_disk apply` | CP-9 **PASS → FINDING** (snapshot schedule detached — **Compute** parity) | `CP-9 \| aegis-disk-demo: PASS → FINDING` | `bash scripts/demo_mutate.sh cp9_disk revert` |
 | `new_resource` | `bash scripts/demo_mutate.sh new_resource apply` | **auto-enroll → CP-9 FAIL** (new `--no-backup` Cloud SQL, picked up by the CAI feed) | `CP-9 \| <NEW_SQL>: FAIL` (new record) | `bash scripts/demo_mutate.sh new_resource revert` (**deletes it**) |
-| `new_resource_disk` | `bash scripts/demo_mutate.sh new_resource_disk apply` | **auto-enroll → CP-9 FINDING** (new unscheduled disk; fast on-camera) | `CP-9 \| <NEW_DISK>: FINDING` (new record) | `bash scripts/demo_mutate.sh new_resource_disk revert` (**deletes it**) |
+| `new_resource_disk` | `bash scripts/demo_mutate.sh new_resource_disk apply` | **auto-enroll → CP-9 FINDING** (new unscheduled disk; fast to show live) | `CP-9 \| <NEW_DISK>: FINDING` (new record) | `bash scripts/demo_mutate.sh new_resource_disk revert` (**deletes it**) |
 
 ### Baseline grid (no mutation — shown before any flips)
 
@@ -56,11 +54,11 @@ These are read straight from BigQuery after the fleet is provisioned; they demon
 | Data Access — **caught** | B `aegis-app-sql-b` (labelled `regulated`, logging off) | `data_access` **FAIL** | the label brings B into scope → logging-off is a real FAIL |
 | Data Access — **excluded** | C `aegis-app-sql-c` (**unlabelled**) | `data_access` **PASS (out of scope)** | the label gates scope — an unlabelled store is honestly excluded, not a false FAIL |
 | Backup encryption (Compute parity) | every disk (CP-9(8)) | **PASS** (Google-managed FIPS) | "backups encrypted" now covers Compute disks too, not just Cloud SQL |
-| Region completeness | each `(project × region)` | run **FAIL** if any in-scope region has no record | the exercise's "no regions unintentionally excluded" — see below |
+| Region completeness | each `(project × region)` | run **FAIL** if any in-scope region has no record | the "no regions unintentionally excluded" requirement — see below |
 
 ### Auto-enrollment beats — `new_resource` / `new_resource_disk`
 
-These prove **"a new resource is automatically picked up and evidenced"** (the exercise's
+These prove **"a new resource is automatically picked up and evidenced"** (the requirements'
 "new projects/regions get picked up automatically"). `apply` creates a deliberately
 non-compliant resource in a fleet app project; the **Cloud Asset Inventory feed** publishes the
 change → `aegis-trigger` (≤120 s debounce) → a **scoped** collector run records a brand-new
@@ -103,4 +101,4 @@ re-adds the viewer role and the next run recovers the real verdict.
 | `AEGIS_DEMO_NEW_SQL` / `AEGIS_DEMO_NEW_DISK` | `aegis-demo-newsql` / `aegis-demo-newdisk` | `new_resource`, `new_resource_disk` |
 
 > The `gcloud` flag spellings carry `# validate:` notes in the script where not 100% certain —
-> confirm against `gcloud … --help` before the live take, per the Playbook caveat.
+> confirm against `gcloud … --help` before running live.

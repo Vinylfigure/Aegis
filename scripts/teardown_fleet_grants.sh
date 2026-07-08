@@ -17,7 +17,7 @@
 # Usage: bash scripts/teardown_fleet_grants.sh
 set -euo pipefail
 
-ORG_ID="${AEGIS_ORG_ID:-000000000000}"
+ORG_ID="${AEGIS_ORG_ID:?set AEGIS_ORG_ID to your GCP org id (see .env.example)}"
 # Default both principals to the running account, mirroring the bootstrap scripts.
 OPERATOR="${AEGIS_FLEET_OPERATOR:-$(gcloud config get-value account 2>/dev/null)}"
 LOG_ADMIN="${AEGIS_LOG_ADMIN:-$(gcloud config get-value account 2>/dev/null)}"

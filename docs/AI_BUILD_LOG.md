@@ -1,7 +1,7 @@
 # AI Build Log — Aegis
 
 The record of how AI tools were used to build Aegis. Feeds the demo's AI-leverage
-segment (PRD §13.8) and the explicitly-graded "AI leverage" criterion. Append entries
+segment (PRD §13.8). Append entries
 via the `ai-build-log` skill. **No secrets or non-public data ever appears here.**
 
 **Tools in use:** Claude Code (autonomous build agent, in the Cursor terminal) · Cursor
@@ -21,14 +21,14 @@ via the `ai-build-log` skill. **No secrets or non-public data ever appears here.
   (`_collect_disks`) for SQL↔disk parity. Plus demo enablement: `cp9_disk`, `new_resource`,
   `new_resource_disk` beats and the runbook matrix.
 - **Prompt (representative):** *"Continue planning; my assumptions were confirmed correct —
-  ensure they're considered. Compare each candidate against the technical-exercise instructions
+  ensure they're considered. Compare each candidate against the project requirements
   to identify scope creep."*
 - **Validated / corrected:** The model's first instinct was to also build **SI-4 IAM-grant
   detective rules**, **CP-9(2) genuine-PASS**, and a **type+environment eligibility floor**.
-  Measuring each against the exercise text (not the broader FedRAMP matrix) showed those are
-  **gold-plating** — the exercise names regions and "Data Access where required" but not IAM-grant
+  Measuring each against the requirements text (not the broader FedRAMP matrix) showed those are
+  **gold-plating** — the requirements name regions and "Data Access where required" but not IAM-grant
   detection or a live restore. Cut them to documented stretch goals; kept only the two mandated
-  items + the exercise-mandated "backups encrypted" disk parity. Verified by running the full
+  items + the required "backups encrypted" disk parity. Verified by running the full
   suite green (163 passed) with `data_access_eligible=None` back-compat preserving the prior
   single-project behaviour.
   - **Caught flag-track hallucination (live):** the fleet-label step emitted
@@ -39,8 +39,8 @@ via the `ai-build-log` skill. **No secrets or non-public data ever appears here.
     (C left unlabelled) — the 3-way grid is live. Classic "AI got the release track wrong";
     the guard is execution + the `# validate:` flag-spelling convention, not recall.
 - **Risk mitigated:** *AI scope-creep / over-engineering* — an agent eager to "close every gap"
-  inflates a take-home beyond what's asked. Guard: an explicit requirement-traceability table
-  (candidate → exact exercise clause → in/out) before any code, plus the user's "identify scope
+  inflates a time-boxed build beyond what's asked. Guard: an explicit requirement-traceability table
+  (candidate → exact requirement clause → in/out) before any code, plus the user's "identify scope
   creep" instruction as the decision rule. Also preserved the **frozen evidence schema** (region
   rode in the existing free-form `unenrolled_findings`; no `EvidenceRecord` change) and **pure
   verdicts** (the `data_access`/`CP-9(8)` verdicts were untouched — only their *inputs* changed).

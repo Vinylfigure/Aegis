@@ -21,7 +21,7 @@ from aegis.schema import EvidenceRecord, Resource
 from aegis.verdict import verdict_for
 
 COLLECTOR_VERSION = "0.1.0"
-REQUIRED_RETAINED_BACKUPS = 3  # CP-9 "≥3 copies" floor (exercise canonical)
+REQUIRED_RETAINED_BACKUPS = 3  # CP-9 "≥3 copies" floor (policy canonical)
 RPO_HOURS = 24  # CP-9 daily policy RPO
 
 # CAI asset types this collector produces evidence for (event-driven scoping).

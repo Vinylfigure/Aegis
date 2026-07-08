@@ -5,8 +5,7 @@ description: Capture the AI-leverage story for the Aegis demo — maintain docs/
 
 # Maintain the AI build log
 
-The exercise **explicitly grades "AI leverage"** (`Technical Exercise Instructions.md`)
-and the demo has a dedicated segment (PRD §13.8): *which AI tools you used, where, 2–3
+The demo has a dedicated **"AI leverage"** segment (PRD §13.8): *which AI tools you used, where, 2–3
 example prompts, what you validated/corrected, one AI risk you mitigated, one improvement.*
 This skill keeps `docs/AI_BUILD_LOG.md` current so that story is evidence, not recall.
 

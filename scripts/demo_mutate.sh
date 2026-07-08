@@ -41,7 +41,7 @@ set -euo pipefail
 
 PROJECT="${AEGIS_PROJECT:-aegis-8472}"          # host project
 REGION="${AEGIS_REGION:-europe-west1}"
-ORG_ID="${AEGIS_ORG_ID:-000000000000}"
+ORG_ID="${AEGIS_ORG_ID:?set AEGIS_ORG_ID to your GCP org id (see .env.example)}"
 
 # Fleet Cloud SQL instance the demo mutates (defaults to the host demo instance).
 FLEET_SQL="${AEGIS_FLEET_SQL:-aegis-sql-demo}"

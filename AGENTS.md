@@ -8,8 +8,8 @@ A deterministic, automated **compliance-evidence platform** for a GCP org (FedRA
 SOC 2), covering two controls: **Audit Logging & Retention Integrity** and **Backup &
 Restore Validation**. It continuously collects control-tagged, **immutable** evidence and
 **proves its own completeness and accuracy** so an auditor can rely on it by sampling.
-Specs: `Aegis_PRD.md` (build), `Aegis_Control_Coverage_Matrix.md` (control mapping),
-`Aegis_Demo_Mutation_Playbook.md` (demo), `Technical Exercise Instructions.md` (brief).
+Specs: `docs/PRD.md` (build), `docs/CONTROL_COVERAGE_MATRIX.md` (control mapping),
+`docs/DEMO_RUNBOOK.md` (live drift demo).
 
 ## Non-negotiable rules
 1. **Zero LLM in the runtime.** Discovery, collection, and verdicts are deterministic
@@ -36,7 +36,7 @@ Specs: `Aegis_PRD.md` (build), `Aegis_Control_Coverage_Matrix.md` (control mappi
    idempotent). Ad-hoc `gcloud` mutations are blocked by the PreToolUse hook.
 
 ## GCP target
-Project `aegis-8472`, org `example.com` (id `000000000000`), region `europe-west1`.
+Project `aegis-8472`, org id from `AEGIS_ORG_ID` (see `.env.example`), region `europe-west1`.
 There is **no GCP MCP** connected — GCP work is via the `gcloud` CLI and Python client
 libraries. Verify/provision with the `verify-gcp` skill or `scripts/verify_gcp.sh` /
 `scripts/bootstrap_gcp.sh`.

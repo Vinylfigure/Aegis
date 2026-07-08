@@ -3,15 +3,13 @@
 Operator-facing material for running the live "config change → evidence flips → alert fires →
 revert" demo. **Everything here is read-only reference.** Nothing in this folder mutates GCP.
 
-## The three files
+## The operator panel
 
 | File | What it's for |
 |---|---|
-| [`aegis-practice-guide.html`](aegis-practice-guide.html) | Learn it. GCP navigation tutorial, two-identity setup, run/log-confirmation commands, and a detailed card per control (apply · console deep-link · verify command · expected alert · revert). |
-| [`aegis-demo-day.html`](aegis-demo-day.html) | Run it. Slim on-camera run-of-show: pre-flight checklist + the ordered beats with what to click and say. |
 | [`aegis-demo-control.html`](aegis-demo-control.html) | Operator copy-panel. Buttons **copy** the exact `demo_mutate.sh` command to your clipboard — you paste and run it in your admin terminal. |
 
-Open any of them directly in a browser (`open docs/demo/aegis-practice-guide.html`). They are
+Open it directly in a browser (`open docs/demo/aegis-demo-control.html`). It is
 self-contained — no server, no network, no build step.
 
 ## How a beat works
@@ -33,7 +31,7 @@ levels — the first run has no prior verdict to compare against).
 - **Admin operator** — your terminal (local or Cloud Shell), not necessarily mirrored on screen.
   The only identity with mutate rights; it runs `demo_mutate.sh`.
 
-## Security framing (say this to the CISO)
+## Security framing
 
 The kit is entirely read-only — the HTML stages commands to your clipboard, nothing more. The
 **only** component that mutates infrastructure is `scripts/demo_mutate.sh`: a single reviewed,
@@ -62,5 +60,4 @@ it as an admin, the dashboard reads evidence only through its own read-only serv
 sample — it cannot mutate anything. (To give a non-admin auditor access:
 `AEGIS_AUDITOR_MEMBER=<principal> bash scripts/bootstrap_run_iam.sh` after deploy.)
 
-See also: [`DEMO_RUNBOOK.md`](../DEMO_RUNBOOK.md) (scripted control table) and
-`Aegis_Demo_Mutation_Playbook.md` (the broader illustrative playbook).
+See also: [`DEMO_RUNBOOK.md`](../DEMO_RUNBOOK.md) (scripted control table).

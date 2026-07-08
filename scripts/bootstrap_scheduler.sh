@@ -9,7 +9,7 @@ set -euo pipefail
 
 PROJECT="${AEGIS_PROJECT:-aegis-8472}"
 REGION="${AEGIS_REGION:-europe-west1}"
-ORG_ID="${AEGIS_ORG_ID:-000000000000}"
+ORG_ID="${AEGIS_ORG_ID:?set AEGIS_ORG_ID to your GCP org id (see .env.example)}"
 JOB="${AEGIS_RUN_JOB:-aegis-collector}"
 SCHED_JOB="${AEGIS_SCHED_JOB:-aegis-collector-schedule}"
 CRON="${AEGIS_SCHED_CRON:-0 * * * *}"   # hourly floor (configurable)
