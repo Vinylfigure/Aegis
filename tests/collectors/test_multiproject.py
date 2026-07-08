@@ -115,10 +115,13 @@ def test_audit_per_project_records_and_org_singletons_once():
     recs = audit_logging.collect(CFG, "r", clients=_audit_clients(),
                                  projects=["A", "B", "C"])
 
-    # Each org-level singleton appears EXACTLY once across the whole fleet.
-    for control in ORG_SINGLETONS:
+    # Org-level controls appear a fixed number of times regardless of fleet size.
+    # AU-11 is evidenced once per org log bucket: the central WORM bucket (PASS) AND the
+    # secondary under-retained log-archive demo target (FAIL) → twice; the rest once.
+    expected_org_counts = {**dict.fromkeys(ORG_SINGLETONS, 1), "AU-11": 2}
+    for control, want in expected_org_counts.items():
         n = sum(1 for r in recs if r.control_id == control)
-        assert n == 1, f"{control} emitted {n} times (expected 1)"
+        assert n == want, f"{control} emitted {n} times (expected {want})"
 
     # Per-project controls appear once per project, keyed by Resource.project.
     assert _per_project_ids(recs, "AU-2", "project_audit_config") == ["A", "B", "C"]

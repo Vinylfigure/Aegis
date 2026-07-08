@@ -96,14 +96,6 @@ CATALOG: dict[str, Control] = {
         verdict="PASS when FIPS-validated per org param (CMEK if required); FAIL otherwise; "
                 "UNKNOWN on read error.",
         responsibility="inherited"),
-    "CM-5": Control(
-        element="Preventive guardrails (IAM Deny / Org Policy) restrict unauthorized change, "
-                "with monitored break-glass.",
-        fedramp="CM-5 · AC-6(9)", soc2="", domain=DOMAIN_AUDIT,
-        captured="Presence of deny/org-policy guardrails and break-glass monitoring.",
-        verdict="PASS when a preventive policy is present and break-glass is monitored; FAIL "
-                "otherwise; UNKNOWN when both reads fail.",
-        responsibility="entity"),
     "SI-4": Control(
         element="High-risk change is detected (audit-config changes, evidence-bucket IAM, "
                 "sink deletions).",

@@ -155,11 +155,11 @@ const CONTROLS = [
    console:{label:'Compute Engine → Disks (aegis-app-nobackup-8472)', url:'https://console.cloud.google.com/compute/disks?project=aegis-app-nobackup-8472'},
    chat:'CP-9 | aegis-demo-newdisk: ABSENT → FINDING' },
  { id:'lov_unknown', control:'CP-9', kind:'unknown', arrow:'FAIL → UNKNOWN', headline:true,
-   title:'Loss of visibility — revoke the collector’s read',
-   plain:'The headline beat: an attacker who can’t fix a FAIL tries to HIDE it by cutting the collector’s read. Aegis records UNKNOWN — never a synthesized PASS.',
-   target:'aegis-app-noaudit-8472 (collector cloudsql.viewer revoked)',
-   console:{label:'IAM & Admin → IAM (aegis-app-noaudit-8472)', url:'https://console.cloud.google.com/iam-admin/iam?project=aegis-app-noaudit-8472'},
-   chat:'CP-9 | aegis-app-noaudit-8472: FAIL → UNKNOWN ⚠ loss-of-visibility' },
+   title:'Loss of visibility — IAM-deny the collector’s read',
+   plain:'The headline beat: an attacker who can’t fix a FAIL tries to HIDE it by cutting the collector’s Cloud SQL read on aegis-app-nobackup-8472 (DB already CP-9 FAIL). Aegis records UNKNOWN — never a synthesized PASS. Uses an IAM Deny policy (a project-level role revoke is a no-op vs the folder-level grant); deny may take minutes to propagate.',
+   target:'aegis-app-nobackup-8472 (collector Cloud SQL read IAM-denied)',
+   console:{label:'IAM & Admin → IAM (aegis-app-nobackup-8472)', url:'https://console.cloud.google.com/iam-admin/iam?project=aegis-app-nobackup-8472'},
+   chat:'CP-9 | aegis-app-nobackup-8472: FAIL → UNKNOWN ⚠ loss-of-visibility' },
 ];
 
 function cmd(id, action){ return `bash scripts/demo_mutate.sh ${id} ${action}`; }

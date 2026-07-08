@@ -22,8 +22,14 @@
 #   * cp9_backups <-> cp6_colocate share aegis-sql-demo. cp6_colocate's
 #     --backup-location patch requires backups ENABLED — never run it while
 #     cp9_backups is applied. Revert one before applying the other.
-#   * lov_unknown needs the target's CP-9 to already be FAIL for a true FAIL->UNKNOWN
-#     arrow (aegis-app-noaudit-8472 is provisioned that way).
+#   * lov_unknown targets aegis-app-nobackup-8472 (Project C) — its Cloud SQL
+#     aegis-app-sql-c is CP-9 FAIL (no backups), so blinding the collector gives a
+#     genuine "attacker hides a real failure" story. The collector reads fleet
+#     projects via a FOLDER-level grant, so a project-level role REVOKE is a no-op;
+#     this beat uses a project-scoped IAM DENY policy instead (the only thing that
+#     overrides an inherited allow). IAM deny can take a few minutes to propagate —
+#     REHEARSE it, and prefer applying it early / leaving it applied and showing the
+#     steady UNKNOWN on camera rather than waiting on live propagation.
 #   * new_resource (Cloud SQL create/delete) takes MINUTES — start it early.
 #     new_resource_disk is the fast on-camera auto-enroll beat.
 #
@@ -49,8 +55,10 @@ TEST_SA="${AEGIS_DEMO_TEST_SA:-aegis-demo-tester@${PROJECT}.iam.gserviceaccount.
 # Project whose auditConfigs the au2_exempt demo edits (a fleet APP project by default,
 # so the host's own AU-2 PASS evidence is never disturbed).
 AU2_PROJECT="${AEGIS_DEMO_AU2_PROJECT:-${AEGIS_PROJECT_C:-aegis-app-nobackup-8472}}"
-# Project whose collector read is revoked for the loss-of-visibility (UNKNOWN) beat.
-LOV_PROJECT="${AEGIS_DEMO_LOV_PROJECT:-${AEGIS_PROJECT_B:-aegis-app-noaudit-8472}}"
+# Project whose collector read is denied for the loss-of-visibility (UNKNOWN) beat.
+# Defaults to Project C (nobackup) whose Cloud SQL is CP-9 FAIL, so blinding the
+# collector demonstrates the headline "attacker turns a real FAIL into UNKNOWN".
+LOV_PROJECT="${AEGIS_DEMO_LOV_PROJECT:-${AEGIS_PROJECT_C:-aegis-app-nobackup-8472}}"
 COLLECTOR_EMAIL="${AEGIS_COLLECTOR_EMAIL:-aegis-collector@${PROJECT}.iam.gserviceaccount.com}"
 
 # Project whose allServices audit log types the au3_logtype beat edits. Defaults to the
@@ -95,8 +103,9 @@ Controls (each flips exactly one verdict; apply + revert):
   au94_iam        AU-9(4) PASS->FAIL : add a non-priv test SA to gs://${CENTRAL_BUCKET} IAM
   au11_retention  AU-11 PASS->FAIL : lower retention <365d on THROWAWAY gs://${DEMO_LOCK_BUCKET}
   cp6_colocate    CP-6 PASS->FAIL : co-locate ${FLEET_SQL} backups in-region (europe-west1)
-  lov_unknown     FAIL->UNKNOWN  : revoke collector SA cloudsql.viewer on ${LOV_PROJECT}
-                                   (the "attacker turns FAIL into UNKNOWN" beat)
+  lov_unknown     FAIL->UNKNOWN  : IAM-DENY collector SA Cloud SQL read on ${LOV_PROJECT}
+                                   (the "attacker turns FAIL into UNKNOWN" beat;
+                                    IAM deny may take minutes to propagate)
   si4_metric      SI-4 PASS->FAIL : delete detective metric ${SI4_METRIC} on ${PROJECT}
                                    (revert recreates it from the bootstrap definition)
   cp9_disk        CP-9 PASS->FINDING : detach snapshot policy ${SNAP_POLICY} from disk ${DEMO_DISK}
@@ -300,21 +309,47 @@ do_cp6_colocate() {
 }
 
 # ---------------------------------------------------------------------------
-# lov_unknown — revoke/re-add the collector SA's read on ONE service in ONE project
-# (FAIL -> UNKNOWN). The headline "attacker turns FAIL into UNKNOWN" beat: Aegis
-# never silently PASSes a resource it can no longer read.
+# lov_unknown — deny the collector SA's Cloud SQL read on ONE project, so the
+# collector can no longer observe that project's databases and records UNKNOWN
+# (never a synthesized PASS). The headline "attacker turns FAIL into UNKNOWN" beat.
+#
+# WHY A DENY POLICY (not a role revoke): the collector gets roles/cloudsql.viewer
+# at the BOUNDARY FOLDER level (bootstrap_fleet.sh), so a project-level
+# remove-iam-policy-binding does NOT remove the inherited grant — it is a no-op and
+# the collector keeps reading. An IAM DENY policy attached to the project overrides
+# the inherited allow and is the only reliable way to blind ONE project.
+#
+# NOTE: IAM deny changes can take a few minutes (worst case longer) to propagate.
+# Rehearse this beat; prefer applying it early and showing the steady UNKNOWN.
 # ---------------------------------------------------------------------------
+LOV_DENY_POLICY_ID="${AEGIS_DEMO_LOV_POLICY_ID:-aegis-lov-deny}"
 do_lov_unknown() {
+  local attach="cloudresourcemanager.googleapis.com/projects/${LOV_PROJECT}"
+  local pfile="${TMPDIR_POLICY}/aegis-lov-deny.yaml"
   if [[ "$ACTION" == "apply" ]]; then
-    echo "[lov_unknown] apply: revoking ${COLLECTOR_EMAIL} cloudsql.viewer on ${LOV_PROJECT} -> UNKNOWN..."
-    gcloud projects remove-iam-policy-binding "$LOV_PROJECT" \
-      --member="serviceAccount:${COLLECTOR_EMAIL}" --role="roles/cloudsql.viewer" \
-      --condition=None >/dev/null
+    echo "[lov_unknown] apply: IAM-deny ${COLLECTOR_EMAIL} Cloud SQL read on ${LOV_PROJECT} -> UNKNOWN..."
+    cat > "$pfile" <<YAML
+rules:
+- denyRule:
+    deniedPrincipals:
+    - principal://iam.googleapis.com/projects/-/serviceAccounts/${COLLECTOR_EMAIL}
+    deniedPermissions:
+    - cloudsql.googleapis.com/instances.list
+    - cloudsql.googleapis.com/instances.get
+    - cloudsql.googleapis.com/backupRuns.list
+YAML
+    # Delete-then-create keeps apply idempotent and surfaces real create errors.
+    gcloud iam policies delete "$LOV_DENY_POLICY_ID" \
+      --attachment-point="$attach" --kind=denypolicies >/dev/null 2>&1 || true
+    gcloud iam policies create "$LOV_DENY_POLICY_ID" \
+      --attachment-point="$attach" --kind=denypolicies --policy-file="$pfile"
+    echo "[lov_unknown] deny policy '${LOV_DENY_POLICY_ID}' applied on ${LOV_PROJECT}."
+    echo "             (IAM deny may take a few minutes to take effect; then force a run.)"
   else
-    echo "[lov_unknown] revert: restoring ${COLLECTOR_EMAIL} cloudsql.viewer on ${LOV_PROJECT}..."
-    gcloud projects add-iam-policy-binding "$LOV_PROJECT" \
-      --member="serviceAccount:${COLLECTOR_EMAIL}" --role="roles/cloudsql.viewer" \
-      --condition=None >/dev/null
+    echo "[lov_unknown] revert: removing deny policy '${LOV_DENY_POLICY_ID}' on ${LOV_PROJECT}..."
+    gcloud iam policies delete "$LOV_DENY_POLICY_ID" \
+      --attachment-point="$attach" --kind=denypolicies >/dev/null 2>&1 || true
+    echo "[lov_unknown] deny removed; collector read restored (propagation may take a few minutes)."
   fi
 }
 

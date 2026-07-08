@@ -40,6 +40,12 @@ PROJECT_C="${AEGIS_PROJECT_C:-aegis-app-nobackup-8472}"  # audit ON  / backups O
 COLLECTOR_SA="aegis-collector"
 COLLECTOR_EMAIL="${AEGIS_COLLECTOR_EMAIL:-${COLLECTOR_SA}@${PROJECT}.iam.gserviceaccount.com}"
 
+DASHBOARD_SA="aegis-dashboard"
+DASHBOARD_EMAIL="${AEGIS_DASHBOARD_EMAIL:-${DASHBOARD_SA}@${PROJECT}.iam.gserviceaccount.com}"
+# Auditor (human) who navigates the dashboard + opens Logs Explorer links during the demo.
+# Opt-in: clear AEGIS_AUDITOR_PRINCIPAL to skip the human grant entirely.
+AUDITOR_PRINCIPAL="${AEGIS_AUDITOR_PRINCIPAL-auditor@example.com}"
+
 # Cloud SQL flags reused VERBATIM from scripts/bootstrap_backup_targets.sh so the
 # fleet's compliant instance matches the host contract exactly.
 SQL_TIER="${AEGIS_FLEET_SQL_TIER:-db-f1-micro}"
@@ -317,6 +323,27 @@ for ROLE in \
 done
 echo "      granted cloudsql.viewer, compute.viewer, iam.securityReviewer, orgpolicy.policyViewer at folders/${FOLDER_ID}."
 
+# Dashboard SA -> FOLDER-level logging.viewer so the per-resource "who & when" audit
+# trail populates for EVERY fleet project (host already granted in bootstrap_gcp.sh).
+# Least privilege: the dashboard reads Admin Activity logs only (data.audit_events).
+gcloud resource-manager folders add-iam-policy-binding "$FOLDER_ID" \
+  --member="serviceAccount:${DASHBOARD_EMAIL}" --role="roles/logging.viewer" \
+  --condition=None >/dev/null
+echo "      granted logging.viewer to dashboard SA at folders/${FOLDER_ID}."
+
+# Auditor (human) -> Admin Activity (logging.viewer) + Data Access (privateLogViewer) so
+# the "Audit log (Logs Explorer)" deep-links open without 403. Folder covers B/C; also
+# grant on the HOST project explicitly since it may sit outside the boundary folder.
+if [[ -n "${AUDITOR_PRINCIPAL}" ]]; then
+  for ROLE in roles/logging.viewer roles/logging.privateLogViewer; do
+    gcloud resource-manager folders add-iam-policy-binding "$FOLDER_ID" \
+      --member="user:${AUDITOR_PRINCIPAL}" --role="$ROLE" --condition=None >/dev/null
+    gcloud projects add-iam-policy-binding "$PROJECT" \
+      --member="user:${AUDITOR_PRINCIPAL}" --role="$ROLE" --condition=None >/dev/null
+  done
+  echo "      granted logging.viewer + privateLogViewer to ${AUDITOR_PRINCIPAL} (folder + host)."
+fi
+
 # ---------------------------------------------------------------------------
 echo "[6/6] done."
 cat <<EOF
@@ -331,6 +358,8 @@ cat <<EOF
   Data Access labels   : A=${HOST_SQL} + B=${SQL_B} -> data-classification=regulated (IN SCOPE);
                          C=${SQL_C} UNLABELLED (out of scope) -> data_access PASS(A) · FAIL(B) · PASS(C)
   Collector folder IAM : cloudsql.viewer, compute.viewer, iam.securityReviewer, orgpolicy.policyViewer
+  Dashboard folder IAM : logging.viewer (populates per-resource "who & when" across the fleet)
+  Auditor log access   : ${AUDITOR_PRINCIPAL:-<none>} -> logging.viewer + privateLogViewer (folder + host)
 
   >>> Set these so deployed runs collect the whole fleet:
         AEGIS_BOUNDARY_FOLDER=${FOLDER_ID}
@@ -338,6 +367,11 @@ cat <<EOF
       (AEGIS_PROJECTS guarantees the host is collected even if it was not moved into the
        folder; wire both into .github/workflows/deploy.yml env: + the collector --set-env-vars)
 
+# ELEVATED GRANTS: this script self-granted the operator org-level folderCreator +
+# projectCreator (step [0/6]). Those are no longer needed once the fleet exists — revoke
+# them (and the org logging.admin grant from bootstrap_org.sh) when provisioning is done:
+#   bash scripts/teardown_fleet_grants.sh
+#
 # REVERSIBLE: move the host back out with
 #   gcloud projects move ${PROJECT} --organization=${ORG_ID}
 # (B/C can be shut down / deleted; the folder can be deleted once empty.)
