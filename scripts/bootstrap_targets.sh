@@ -8,6 +8,8 @@
 #   * Data Access audit configs (ADMIN_READ/DATA_READ/DATA_WRITE) for allServices
 #     on project aegis-8472 (AU-2 / AU-12) via read-modify-write of the IAM policy
 #   * a second-region GCS bucket (us-central1) for project×region completeness
+#   * a secondary log-archive GCS bucket with only 90-day retention — a deliberately
+#     under-retained AU-11 demo TARGET (<365-day policy floor → deterministic FAIL)
 #   * Cloud Monitoring log-based metrics + alert policies for the high-risk-change
 #     detection set (SI-4/CA-7/AU-6(5)) and the logging-failure alert (AU-5(2))
 # NO keys downloaded. No bucket retention is ever locked.
@@ -16,8 +18,10 @@
 set -euo pipefail
 
 PROJECT="${AEGIS_PROJECT:-aegis-8472}"
+REGION="${AEGIS_REGION:-europe-west1}"
 REGION2="${AEGIS_REGION2:-us-central1}"
 REGION2_BUCKET="${AEGIS_REGION2_BUCKET:-aegis-region2-${PROJECT}}"
+LOGARCHIVE_BUCKET="${AEGIS_LOGARCHIVE_BUCKET:-aegis-logarchive-${PROJECT}}"
 EVIDENCE_BUCKET="${AEGIS_EVIDENCE_BUCKET:-aegis-evidence-${PROJECT}}"
 TMPDIR_POLICY="${TMPDIR:-/tmp}"
 
@@ -90,6 +94,18 @@ if ! gcloud storage buckets describe "gs://${REGION2_BUCKET}" --project "$PROJEC
     --project "$PROJECT" --location "$REGION2" \
     --uniform-bucket-level-access --public-access-prevention
 fi
+
+# Secondary log-archive bucket — a deliberately UNDER-RETAINED AU-11 demo target.
+# Retention is set to 90 days (< the 365-day policy floor) and is NEVER locked, so
+# Collector 1 evidences it AU-11 = FAIL ("retention 90d < 365d policy"). Retention and
+# Object Versioning are mutually exclusive in GCS, so this bucket uses retention only.
+echo "[*] Secondary log-archive bucket (under-retained AU-11 demo target)..."
+if ! gcloud storage buckets describe "gs://${LOGARCHIVE_BUCKET}" --project "$PROJECT" >/dev/null 2>&1; then
+  gcloud storage buckets create "gs://${LOGARCHIVE_BUCKET}" \
+    --project "$PROJECT" --location "$REGION" \
+    --uniform-bucket-level-access --public-access-prevention
+fi
+gcloud storage buckets update "gs://${LOGARCHIVE_BUCKET}" --retention-period=90d --project "$PROJECT" || true
 
 # ---------------------------------------------------------------------------
 echo "[3/3] Cloud Monitoring — log-based metrics + alert policies (idempotent)..."

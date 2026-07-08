@@ -419,6 +419,17 @@ def collect(
                   "storage.buckets.getIamPolicy", bucket_raw, "AU-9(4)")
         )
 
+        # Secondary log-archive bucket — a deliberately under-retained (90d) demo target.
+        # Same AU-11 retention control as the central bucket, distinct resource id, so it
+        # gets its own PASS/FAIL row (central PASSes at 365d-locked; this FAILs at 90d).
+        logarchive = f"aegis-logarchive-{project}"
+        logarchive_raw = _read_bucket(cl["storage"], logarchive, _aegis_privileged_set(project))
+        records.append(
+            _make(config, run_id, "AU-11", ["FedRAMP-High:AU-11", "SOC2:C1.1", "SOC2:C1.2"],
+                  res("logging_sink_destination", f"gs://{logarchive}"),
+                  "storage.buckets.get", logarchive_raw, "AU-11")
+        )
+
         # AU-9(3) integrity of audit info — re-perform a sampled WORM record's hash + lock state
         integ_raw = _read_evidence_integrity(cl["storage"], config.evidence_bucket)
         records.append(
