@@ -6,7 +6,7 @@
 # Provisions org-level READ access for the collector SA + the org AGGREGATED log
 # sink (AU-6(3)/(4), AU-9(2) — export all children to a central destination):
 #   * collector SA -> org-level viewer roles (asset/logging/monitoring/browser)
-#   * the operator (LOG_ADMIN, defaults to the running account) -> roles/logging.admin
+#   * $AEGIS_LOG_ADMIN (defaults to the running account) -> roles/logging.admin
 #     at the org (to create the org sink) — revoke afterwards via teardown_fleet_grants.sh
 #   * a central GCS log destination bucket (versioned + 365d retention, UNLOCKED)
 #   * an org aggregated sink (include-children, NO exclusions) -> central bucket
