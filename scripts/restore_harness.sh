@@ -20,7 +20,7 @@
 # demo-time infra tooling, not collector code, and its output feeds the deterministic
 # cp_9_2_restore verdict as a raw observation.
 #
-# CMEK caveat (Playbook §"Irreversible ops"): KMS key versions encrypting a locked/
+# CMEK caveat: KMS key versions encrypting a locked/
 # restored resource can't be destroyed until retention expires, which would block
 # teardown. The throwaway instance therefore uses Google-managed keys (the default —
 # we never pass --disk-encryption-key), so teardown is always unblocked.

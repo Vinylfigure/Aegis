@@ -30,7 +30,7 @@ set -euo pipefail
 PROJECT="${AEGIS_PROJECT:-aegis-8472}"          # A = host project
 REGION="${AEGIS_REGION:-europe-west1}"
 ZONE="${AEGIS_ZONE:-europe-west1-b}"
-ORG_ID="${AEGIS_ORG_ID:-681788728139}"
+ORG_ID="${AEGIS_ORG_ID:?set AEGIS_ORG_ID to your GCP org id (see .env.example)}"
 
 FOLDER_NAME="${AEGIS_BOUNDARY_FOLDER_NAME:-aegis-boundary}"
 # Globally-unique project ids (override if these defaults are taken).
@@ -44,7 +44,7 @@ DASHBOARD_SA="aegis-dashboard"
 DASHBOARD_EMAIL="${AEGIS_DASHBOARD_EMAIL:-${DASHBOARD_SA}@${PROJECT}.iam.gserviceaccount.com}"
 # Auditor (human) who navigates the dashboard + opens Logs Explorer links during the demo.
 # Opt-in: clear AEGIS_AUDITOR_PRINCIPAL to skip the human grant entirely.
-AUDITOR_PRINCIPAL="${AEGIS_AUDITOR_PRINCIPAL-joe@joinfillmore.com}"
+AUDITOR_PRINCIPAL="${AEGIS_AUDITOR_PRINCIPAL-}"
 
 # Cloud SQL flags reused VERBATIM from scripts/bootstrap_backup_targets.sh so the
 # fleet's compliant instance matches the host contract exactly.

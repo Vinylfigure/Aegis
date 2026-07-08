@@ -1,7 +1,7 @@
 """The PRD §3 verdict-example table as the deterministic contract suite.
 
 Each row is `(verdict_key, raw_observation, expected_assessment)`. These are the
-canonical cases the panel can recompute from `raw_observation` — they are also
+canonical cases an auditor can recompute from `raw_observation` — they are also
 what the PreToolUse/Stop hooks and CI run on every change to prove determinism.
 """
 
@@ -97,7 +97,7 @@ CASES = [
                 "projectOwner:aegis-8472",
                 "projectEditor:aegis-8472",
                 "projectViewer:aegis-8472",
-                "serviceAccount:service-org-681788728139@gcp-sa-logging.iam.gserviceaccount.com",
+                "serviceAccount:service-org-000000000000@gcp-sa-logging.iam.gserviceaccount.com",
             ],
             "privileged_set": [],
         },

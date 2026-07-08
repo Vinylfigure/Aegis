@@ -1,8 +1,8 @@
 # Aegis — Automated Compliance Evidence Platform (PRD)
 
-**Author:** Mike · **Date:** 2026-06-13 · **Status:** Draft — Stage 5 (engineering handoff for a live take-home demo)
-**Repo:** github.com/Vinylfigure/Aegis (private) · **Env:** existing personal GCP **org** (no prod data)
-**Scope frameworks:** FedRAMP High (Rev5 baseline) + SOC 2 (Security/Availability/Confidentiality). See `Aegis_Control_Coverage_Matrix.md` for the control-by-control mapping; this PRD is the build spec.
+**Date:** 2026-06-13 · **Status:** v1 build spec
+**Repo:** github.com/Vinylfigure/Aegis · **Env:** personal GCP **org** (no prod data)
+**Scope frameworks:** FedRAMP High (Rev5 baseline) + SOC 2 (Security/Availability/Confidentiality). See `docs/CONTROL_COVERAGE_MATRIX.md` for the control-by-control mapping; this PRD is the build spec.
 
 ---
 
@@ -10,7 +10,7 @@
 
 Build a working, deterministic system that **continuously collects control-tagged, immutable compliance evidence across a GCP org** for two controls — Audit Logging & Retention Integrity, and Backup & Restore Validation — and that **proves its own completeness and accuracy** so an auditor can rely on the evidence by sampling, without re-verifying the collector code. The differentiator over a posture scanner (Prowler et al.) is the evidence pipeline: immutable, reconciled, re-performable, time-sampled, with a live restore.
 
-The single sentence for the panel: *"The checks are the easy part; what I built is the evidence system around the checks — so any project an auditor samples from any date answers 'is the control met, was the population complete, and can this be tampered with' from the record itself."*
+The one-sentence summary: *"The checks are the easy part; what I built is the evidence system around the checks — so any project an auditor samples from any date answers 'is the control met, was the population complete, and can this be tampered with' from the record itself."*
 
 ---
 
@@ -20,13 +20,13 @@ The single sentence for the panel: *"The checks are the easy part; what I built 
 
 **Non-Goals (explicit):**
 - **No LLM in the runtime.** AI is build-time only (Claude Code). Discovery, collection, and verdicts are deterministic Python. This is a deliberate scale/cost decision, not a gap.
-- **No Terraform authored for the demo.** The exercise exempts it; production would be Terraform-deployed and that's a talking point, not a build item.
+- **No Terraform authored for the demo.** Production would be Terraform-deployed; that is an operational upgrade, not a build item here.
 - **No MCP connectors** (BigQuery/Compute Engine MCP) in core — descoped; an optional read-only query layer is a §7-style extension, kept off the runtime to preserve the LLM-free story.
 - **No 7 months of seeded history.** We generate ~2 days of *real* dated evidence and demonstrate the sampling mechanism; we never fabricate backdated records (that would contradict the anti-backfill claim).
 - **No full OSCAL SSP per control** — just the supporting-technology slice rendered per control.
 - **No re-proving GCP's encryption primitive** — inherited via Google's FedRAMP authorization + CRM; we evidence the customer-responsible config.
-- **No live test-restore for every system** — Cloud SQL evidenced by a **pre-run restore record** (integrity invariant + elapsed-vs-SLA); a live restore may be kicked off and revisited but is never depended on on-camera; Compute-disk restore described as the extension.
-- **No authoring of IAM Deny / Org Policy guardrails.** This is an *evidence-collection* exercise: Aegis **reads** the deny/org-policy config as evidence (a verdict row). Standing the guardrails up is environment configuration, not the deliverable.
+- **No live test-restore for every system** — Cloud SQL evidenced by a **pre-run restore record** (integrity invariant + elapsed-vs-SLA); a live restore may be kicked off and revisited but is never depended on live; Compute-disk restore described as the extension.
+- **No authoring of IAM Deny / Org Policy guardrails.** This is an *evidence-collection* system: Aegis **reads** the deny/org-policy config as evidence (a verdict row). Standing the guardrails up is environment configuration, not the deliverable.
 - **No build of an AI meta-framework as a deliverable.** AI accelerates the build and the *story* is captured (tools, prompts, a caught hallucination, a determinism guard); an elaborate hooks/subagents apparatus is not itself a demo artifact.
 
 ---
@@ -117,7 +117,7 @@ Reads (read-only): `projects.getIamPolicy` → `auditConfigs`; org `logging.orga
 
 ## 5. Collector 2 — Backup & Restore Validation
 
-Enrollment is **type-driven**: every in-scope Cloud SQL instance and Compute disk within the boundary is *required* to have a compliant backup (no label needed). Reads backup config/schedules, **copy posture** (CP-9's "≥3 copies / ≥1 online **or equivalent alternative**" → in GCP: automated-backups-on + PITR/binlog-on + cross-region or dual/multi-region destination), retention, **PITR-aware freshness** (recovery-point currency where PITR is on, not just last full-backup age vs the ~24h policy RPO), encryption key type + protection level. **Restore (CP-9(1)/(2), A1.3):** the shown evidence is a **pre-run** restore record — restore latest Cloud SQL backup → throwaway instance → assert integrity invariant (row-count/checksum on a seeded table) → record result → teardown; a fresh live restore may be kicked off early and revisited but is **never depended on completing on-camera**. **Cross-control tie-in:** the restore operation appears in Admin Activity logs that Collector 1 already captures — control 1 evidences control 2 for free; show this explicitly.
+Enrollment is **type-driven**: every in-scope Cloud SQL instance and Compute disk within the boundary is *required* to have a compliant backup (no label needed). Reads backup config/schedules, **copy posture** (CP-9's "≥3 copies / ≥1 online **or equivalent alternative**" → in GCP: automated-backups-on + PITR/binlog-on + cross-region or dual/multi-region destination), retention, **PITR-aware freshness** (recovery-point currency where PITR is on, not just last full-backup age vs the ~24h policy RPO), encryption key type + protection level. **Restore (CP-9(1)/(2), A1.3):** the shown evidence is a **pre-run** restore record — restore latest Cloud SQL backup → throwaway instance → assert integrity invariant (row-count/checksum on a seeded table) → record result → teardown; a fresh live restore may be kicked off early and revisited but is **never depended on completing live**. **Cross-control tie-in:** the restore operation appears in Admin Activity logs that Collector 1 already captures — control 1 evidences control 2 for free; show this explicitly.
 
 ## 6. Completeness & Accuracy Engine (the IPE differentiator)
 
@@ -191,19 +191,19 @@ UI states to handle: empty/first-run, UNKNOWN-heavy run (render amber, surface a
 
 ## 13. Demo Script (60 min, live screen-share)
 
-The live-mutation segment is the heart of the demo: for **every element Aegis logs, there is a config you edit on-camera and watch the evidence record flip + the alert fire.** Those edits, their expected verdicts, and the revert steps are in **`Aegis_Demo_Mutation_Playbook.md`** — have it open as a second screen. Pre-flight: a baseline all-green run exists, the throwaway test-restore record is pre-generated, and every revert is scripted.
+The live-mutation segment is the heart of the demo: for **every element Aegis logs, there is a config you edit live and watch the evidence record flip + the alert fire.** Those edits, their expected verdicts, and the revert steps are in **`docs/DEMO_RUNBOOK.md`** — have it open as a second screen. Pre-flight: a baseline all-green run exists, the throwaway test-restore record is pre-generated, and every revert is scripted.
 
 1. **Frame (3m):** mission, assumptions (from the assumptions doc), the "evidence platform not a scanner" thesis.
 2. **Architecture (5m):** the run lifecycle diagram; deterministic, LLM-free runtime; AI used to *build*.
 3. **Live collection (8m):** trigger a run; show records landing in the WORM bucket and the BigQuery index; open one record (raw observation + verdict + hash).
-4. **Live mutation → evidence flips → alert (16m):** drive the **Mutation Playbook** end to end — audit-config exemption (AU-2 FAIL), sink exclusion (export FAIL), retention drop / unlock (AU-11 FAIL), broaden IAM on the evidence bucket + grant a role (AU-9(4) FAIL + high-risk-change alert), Data Access off on an eligible store (FAIL — label can't exempt), disable a Cloud SQL backup / age it past RPO (CP-9 FAIL), revoke a project's read → **UNKNOWN as high-severity (loss of visibility)**; watch each alert land in Google Chat as a transition; revert each.
+4. **Live mutation → evidence flips → alert (16m):** drive the **demo runbook** end to end — audit-config exemption (AU-2 FAIL), sink exclusion (export FAIL), retention drop / unlock (AU-11 FAIL), broaden IAM on the evidence bucket + grant a role (AU-9(4) FAIL + high-risk-change alert), Data Access off on an eligible store (FAIL — label can't exempt), disable a Cloud SQL backup / age it past RPO (CP-9 FAIL), revoke a project's read → **UNKNOWN as high-severity (loss of visibility)**; watch each alert land in Google Chat as a transition; revert each.
 5. **Completeness & accuracy (8m):** the two-source reconciliation record (scope the live cross-check to Cloud SQL); add a project/region → auto-discovery picks it up; re-perform a verdict from raw; trace a record to the live API.
 6. **Sampling + integrity (5m):** pull a sample by control × project × date → the WORM object; **re-verify the per-record hash and show the Bucket Lock state** (primary anti-tamper); show the per-control OSI inventory with the entity-vs-inherited split.
 7. **Backup + restore (8m):** the pre-run restore record + integrity invariant + elapsed-vs-SLA; the restore op appearing in the audit logs (cross-control tie-in); PITR-aware freshness.
 8. **AI build story + scale (5m):** which AI tools built what, 2–3 real prompts, one caught hallucination, one determinism guard; the bounded-batch knob + a live backoff→UNKNOWN; the 10× bottlenecks with numbers (lead with the per-resource fan-out reads + quotas, not the single CAI call). *(OSCAL record only if built — stretch.)*
 9. **Close (2m):** tamper-evident-not-proof honesty, M-21-31 one-liner, extensions (chain→KMS signing, full restore harness, tiered RPO).
 
-## 14. Success Criteria (mapped to the rubric)
+## 14. Success Criteria
 
 - **Completeness:** two-source reconciliation + coverage boundary; run FAILs on any unaccounted resource.
 - **Correctness:** verdict = named control parameter, recomputable from raw.
@@ -215,18 +215,18 @@ The live-mutation segment is the heart of the demo: for **every element Aegis lo
 ## 15. Resolved Decisions & Build-Time Verifications
 
 - **Data-Access enrollment = labels (decided).** `data-classification=regulated` scopes which stores get Data Access logging — corporate-standard tag-driven scoping. Unlabeled regulated-eligible stores surface as findings (completeness backstop). Demo: add a labeled store → discovery auto-scopes it → perform a data read/write → the Data Access log flows to the central sink.
-- **Restore = pre-run + optional live kickoff (decided).** Shown evidence is a pre-run restore record (integrity invariant + elapsed vs SLA); optionally kick a fresh live restore early and circle back, but never depend on it completing on-camera.
+- **Restore = pre-run + optional live kickoff (decided).** Shown evidence is a pre-run restore record (integrity invariant + elapsed vs SLA); optionally kick a fresh live restore early and circle back, but never depend on it completing live.
 - **Alert channel = Google Chat (confirmed).** Alert on transitions, not levels: the dashboard is the source of truth for current health; Chat carries a per-run digest + immediate high-severity transitions (new/changed FAIL, UNKNOWN/loss-of-visibility, incomplete run, integrity-chain break), threaded per run, severity-routed, deep-linked to the dashboard. Not one message per finding.
 - **OSCAL constructs (decided; field spelling validated against oscal-content at build):** evidence → Assessment Results `observation` (method TEST, `collected`) + `finding` (target = control, status satisfied/not-satisfied) under `results`; per-control OSI inventory → SSP `component` + `inventory-item`, with `leveraged-authorization` for the GCP-inherited slice. Start from the FedRAMP OSCAL templates in `oscal-content` and validate with their tooling rather than hand-authoring. **OSCAL is a stretch goal — build it only if the core pipeline is solid.**
 - **Control-mapping corrections (verified against the FedRAMP High baseline workbook):**
   - **Encryption-at-rest = SC-28 / SC-28(1) / SC-13, not AU-9(3).** AU-9(3) is the *integrity* of audit information — it's the home for the per-record hash / KMS-signing, so the fix actually strengthens the integrity story.
   - **High-risk-change detection = SI-4 / CA-7 / AU-6(5); prevention = CM-5 / AC-6(9) — not AU-12(3).** AU-12(3) is "the capability for *authorized* roles to change logging," which is the wrong control for detect/prevent-unauthorized-change. **IAM access-grant changes are in the detection set** (answers the assumptions-doc question: yes, alert on them, especially on the evidence bucket + audit-config).
-  - **Retention adds C1.2** (disposal/retention of confidential info) alongside C1.1. AU-11 High verified = on-line ≥90d + off-line per NARA + M-21-31 export capability; 365d is the exercise's canonical simplification.
+  - **Retention adds C1.2** (disposal/retention of confidential info) alongside C1.1. AU-11 High verified = on-line ≥90d + off-line per NARA + M-21-31 export capability; 365d is this project's canonical simplification.
 - **Backup "3 copies / ≥1 online" (decided measurement).** FedRAMP wording verified as "…*or provides an equivalent alternative*." GCP mapping for the equivalent alternative = automated-backups-on + PITR/binlog-on + cross/dual/multi-region destination; freshness is **PITR-aware** (recovery-point currency, not just last-full-backup age). Avoids false FAILs on well-protected instances.
 - **Data Access eligibility floor (decided).** Eligibility = type + environment (prod-tier Cloud SQL/BigQuery/Spanner regulated-eligible by default, from metadata, no content inspection); the `data-classification` label **narrows within** the floor but **cannot exempt** — an eligible store with logging off is a FAIL. Refines the assumptions-doc label approach without contradicting the "no content inspection" constraint.
 - **Integrity scope (decided).** Primary anti-tamper = locked GCS Bucket Lock; per-record SHA-256 = AU-9(3) integrity + re-performance; the **run-digest chain is a §7 extension, not a demo centerpiece** (Bucket Lock already prevents backfilling; the collector SA is a trusted root).
 - **Guardrails: collect, don't author (decided).** Aegis *reads* IAM Deny / Org Policy config as evidence; standing them up is environment config, out of scope.
-- **Completeness keyed by project × region (decided).** Region is a named exercise criterion — a region holding in-scope resources with no record is a run FAIL.
+- **Completeness keyed by project × region (decided).** Region completeness is a named requirement — a region holding in-scope resources with no record is a run FAIL.
 
 ---
 

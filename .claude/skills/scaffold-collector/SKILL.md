@@ -11,7 +11,7 @@ verdict test + metadata."* Aegis is deterministic — no LLM in the runtime. Rea
 
 ## Steps
 
-1. **Pin the control.** From `Aegis_Control_Coverage_Matrix.md` + PRD §4/§5, write down:
+1. **Pin the control.** From `docs/CONTROL_COVERAGE_MATRIX.md` + PRD §4/§5, write down:
    the control id(s), the exact READ-ONLY endpoint(s), the `raw_observation` shape, and the
    PASS / FAIL / UNKNOWN decision rule. State your assumptions.
 

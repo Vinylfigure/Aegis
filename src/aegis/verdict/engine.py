@@ -19,7 +19,7 @@ from typing import Callable
 # (assessment, reason)
 Verdict = tuple[str, str]
 
-POLICY_RETENTION_MIN_SECONDS = 365 * 24 * 3600  # ≥365d (exercise canonical, PRD §15)
+POLICY_RETENTION_MIN_SECONDS = 365 * 24 * 3600  # ≥365d (policy canonical, PRD §15)
 _CROSS_REGION_DESTS = {"dual-region", "multi-region", "cross-region"}
 
 

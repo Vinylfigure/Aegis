@@ -18,7 +18,7 @@ set -euo pipefail
 
 PROJECT="${AEGIS_PROJECT:-aegis-8472}"
 REGION="${AEGIS_REGION:-europe-west1}"
-ORG_ID="${AEGIS_ORG_ID:-681788728139}"
+ORG_ID="${AEGIS_ORG_ID:?set AEGIS_ORG_ID to your GCP org id (see .env.example)}"
 COLLECTOR_SA="aegis-collector"
 COLLECTOR_EMAIL="${AEGIS_COLLECTOR_EMAIL:-${COLLECTOR_SA}@${PROJECT}.iam.gserviceaccount.com}"
 # Default to the operator running this script (no real person's address committed).
@@ -44,7 +44,7 @@ gcloud organizations add-iam-policy-binding "$ORG_ID" \
 
 echo "[3/5] Central log destination bucket (365d retention, UNLOCKED)..."
 # ⚠️ Bucket Lock is ONE-WAY. This script never locks. The *locked* immutability
-# demo runs on a throwaway short-retention bucket created live (Playbook §4).
+# demo runs on a throwaway short-retention bucket created live (see docs/DEMO_RUNBOOK.md).
 # NOTE: a retention policy and Object Versioning are MUTUALLY EXCLUSIVE in GCS —
 # the central log destination uses a retention policy (AU-11), not versioning.
 if ! gcloud storage buckets describe "gs://${CENTRAL_BUCKET}" --project "$PROJECT" >/dev/null 2>&1; then

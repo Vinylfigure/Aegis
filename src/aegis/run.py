@@ -234,7 +234,7 @@ def run(config: Config | None = None) -> dict:
     unknown_count = sum(1 for r in records if r.assessment == "UNKNOWN")
     unaccounted = abs(cai_count - second_count)
 
-    # Completeness, keyed by project AND by (project × region) — the exercise names
+    # Completeness, keyed by project AND by (project × region) — the requirements name
     # regions explicitly. A fleet project, or a boundary (project, region) holding
     # in-scope resources, that produced NO record is a population gap → run FAIL (it
     # is named, never silently dropped). Asserted only on a full sweep: a scoped event

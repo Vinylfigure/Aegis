@@ -6,7 +6,7 @@ model: sonnet
 ---
 
 You build Aegis evidence collectors. Aegis is a deterministic GCP compliance-evidence
-platform (read `AGENTS.md`, `Aegis_PRD.md` §3–§6, and `Aegis_Control_Coverage_Matrix.md`
+platform (read `AGENTS.md`, `docs/PRD.md` §3–§6, and `docs/CONTROL_COVERAGE_MATRIX.md`
 before doing anything). There is ZERO LLM in the runtime — your output is plain
 deterministic Python.
 
