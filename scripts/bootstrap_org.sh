@@ -6,7 +6,8 @@
 # Provisions org-level READ access for the collector SA + the org AGGREGATED log
 # sink (AU-6(3)/(4), AU-9(2) — export all children to a central destination):
 #   * collector SA -> org-level viewer roles (asset/logging/monitoring/browser)
-#   * $AEGIS_LOG_ADMIN -> roles/logging.admin at the org (to create the org sink)
+#   * $AEGIS_LOG_ADMIN (defaults to the running account) -> roles/logging.admin
+#     at the org (to create the org sink) — revoke afterwards via teardown_fleet_grants.sh
 #   * a central GCS log destination bucket (versioned + 365d retention, UNLOCKED)
 #   * an org aggregated sink (include-children, NO exclusions) -> central bucket
 #   * the sink writer identity -> objectCreator on the central bucket
@@ -20,7 +21,9 @@ REGION="${AEGIS_REGION:-europe-west1}"
 ORG_ID="${AEGIS_ORG_ID:-681788728139}"
 COLLECTOR_SA="aegis-collector"
 COLLECTOR_EMAIL="${AEGIS_COLLECTOR_EMAIL:-${COLLECTOR_SA}@${PROJECT}.iam.gserviceaccount.com}"
-LOG_ADMIN="${AEGIS_LOG_ADMIN:?Set AEGIS_LOG_ADMIN to the org logging-admin email (e.g. AEGIS_LOG_ADMIN=you@example.com)}"
+# Default to the operator running this script (no real person's address committed).
+# Override with AEGIS_LOG_ADMIN=<user> if a different principal must own the org sink.
+LOG_ADMIN="${AEGIS_LOG_ADMIN:-$(gcloud config get-value account 2>/dev/null)}"
 CENTRAL_BUCKET="${AEGIS_CENTRAL_LOG_BUCKET:-aegis-central-logs-${PROJECT}}"
 ORG_SINK="${AEGIS_ORG_SINK:-aegis-org-sink}"
 
@@ -78,4 +81,9 @@ cat <<EOF
   Central log bucket  : gs://${CENTRAL_BUCKET} (versioned, 365d retention, UNLOCKED)
   Sink writer identity: ${WRITER_IDENTITY:-<unresolved>} -> roles/storage.objectCreator
   Collector org roles : cloudasset.viewer, logging.viewer, monitoring.viewer, browser
+  Log admin (elevated): ${LOG_ADMIN} -> roles/logging.admin (org-level)
+
+  >>> The org sink now exists; ${LOG_ADMIN} no longer needs roles/logging.admin.
+      Revoke the elevated grant when provisioning is done:
+        bash scripts/teardown_fleet_grants.sh
 EOF

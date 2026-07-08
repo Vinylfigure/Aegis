@@ -52,6 +52,8 @@
   <h2>Pre-flight (tick before you start)</h2>
   <div class="pre">
     <label><input type="checkbox"> Fleet bootstrapped (3 projects, mixed posture) and boundary folder set.</label>
+    <label><input type="checkbox"> Demo test principal exists: <code>gcloud iam service-accounts describe aegis-demo-tester@aegis-8472.iam.gserviceaccount.com --project aegis-8472</code> (created by <code>bootstrap_targets.sh</code>; needed for <code>au2_exempt</code> + <code>au94_iam</code>).</label>
+    <label><input type="checkbox"> Headline beat rehearsed: <code>lov_unknown</code> uses an <b>IAM Deny</b> policy on <code>aegis-app-nobackup-8472</code> — confirm it actually flips to UNKNOWN in your env (deny can take a few minutes to propagate; apply early if needed).</label>
     <label><input type="checkbox"> Baseline collector run executed <b>twice</b> (past cold-start — every control has a prior verdict).</label>
     <label><input type="checkbox"> Read-only viewer browser open (screen-shared); admin terminal ready (not mirrored).</label>
     <label><input type="checkbox"> Copy-panel open; <a href="https://console.cloud.google.com/logs/query?project=aegis-8472" target="_blank" rel="noopener">Logs Explorer</a> + <a href="https://console.cloud.google.com/bigquery?project=aegis-8472" target="_blank" rel="noopener">BigQuery</a> tabs ready.</label>
@@ -90,9 +92,9 @@
     <div class="num">3</div>
     <div>
       <div class="ttl">Headline: hide a failure <span class="arrow unknown">FAIL → UNKNOWN</span></div>
-      <div class="step"><b>Do:</b> copy-panel → <code>lov_unknown</code> Apply → force a run.</div>
-      <div class="step"><b><span class="point">Point:</span></b> the collector lost its read on this project. A naive scanner would now say PASS. Aegis says <b>UNKNOWN</b>.</div>
-      <div class="step"><b>Alert:</b> <span class="chat unknown">CP-9 | aegis-app-noaudit-8472: FAIL → UNKNOWN ⚠ loss-of-visibility</span></div>
+      <div class="step"><b>Do:</b> copy-panel → <code>lov_unknown</code> Apply (IAM Deny on <code>aegis-app-nobackup-8472</code>) → force a run. <em>Deny can take minutes — apply early, or show the steady UNKNOWN you set up before the call.</em></div>
+      <div class="step"><b><span class="point">Point:</span></b> the collector lost its read on this project's databases. A naive scanner would now say PASS. Aegis says <b>UNKNOWN</b>.</div>
+      <div class="step"><b>Alert:</b> <span class="chat unknown">CP-9 | aegis-app-nobackup-8472: FAIL → UNKNOWN ⚠ loss-of-visibility</span></div>
       <div class="step say">"You cannot hide a failure from Aegis by blinding it. Absence of evidence is never evidence of compliance." → Revert.</div>
     </div>
   </div>
@@ -139,9 +141,10 @@
     <div class="num">★</div>
     <div>
       <div class="ttl">After each beat: watch the tile flip on the live dashboard</div>
-      <div class="step"><b>Do:</b> after you force a run and the Chat alert lands, glance at the dashboard — the control's tile flips (PASS→FAIL red, FAIL→UNKNOWN amber).</div>
+      <div class="step"><b>Do:</b> after you force a run, wait ~2–3s, click the sidebar <b>“Refresh (clear cache)”</b>, and the control's tile flips (PASS→FAIL red, FAIL→UNKNOWN amber). The dashboard caches reads for 5 min, so clear it to show the fresh verdict.</div>
       <div class="step"><b><span class="point">Point:</span></b> "This is the auditor's real view — reading live evidence, computed in real time. Not a mock, not a screenshot."</div>
       <div class="step say">"Three signals at once: the Chat transition, the BigQuery row, and the dashboard tile — same verdict, three independent surfaces."</div>
+      <div class="step"><b>Expect silence on steady state / revert:</b> alerts fire only on the change <i>into</i> FAIL/UNKNOWN/FINDING. Re-running while a verdict is steady, and every revert (recovery to PASS), is <b>silent</b> — confirm those on the dashboard tile, not in Chat. ("No new alert" there is correct, not a miss.)</div>
     </div>
   </div>
   <div class="note good"><b>Least-privilege line:</b> "I'm viewing this as an org admin, but the dashboard reads evidence through its own read-only service account — it can't mutate anything, and it re-verifies every record's hash on sample."</div>
