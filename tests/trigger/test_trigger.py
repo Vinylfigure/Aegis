@@ -2,7 +2,7 @@
 
 import base64
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from aegis.trigger import (
     handle,
@@ -12,7 +12,7 @@ from aegis.trigger import (
     trigger_run,
 )
 
-NOW = datetime(2026, 6, 13, 12, 0, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 13, 12, 0, 0, tzinfo=UTC)
 BUCKET = "storage.googleapis.com/Bucket"
 SINK = "logging.googleapis.com/LogSink"
 

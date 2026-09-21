@@ -9,7 +9,7 @@ SQL + a BigQuery deep-link are shown for re-performance.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import UTC, datetime, timedelta
 
 import streamlit as st
 
@@ -51,20 +51,20 @@ def render(config: Config, records: list[dict]) -> None:
     project = f1[2].selectbox("Project", ["(any)"] + projs)
     rtype = f1[3].selectbox("Resource type", ["(any)"] + types, format_func=catalog.type_label)
     f2 = st.columns([1, 1, 1, 1, 1])
-    today = date.today()
+    today = datetime.now(UTC).date()
     d_from = f2[0].date_input("From", value=today - timedelta(days=30))
     d_to = f2[1].date_input("To", value=today)
     status = f2[2].selectbox("Status", ["(any)", "PASS", "FAIL", "UNKNOWN", "FINDING"])
     n = f2[3].slider("Sample size", 1, 50, 10)
     order = f2[4].selectbox("Selection", ["random", "recent"])
 
-    kw = dict(
-        control_id=None if control == "(any)" else control,
-        project=None if project == "(any)" else project,
-        resource_type=None if rtype == "(any)" else rtype,
-        assessment=None if status == "(any)" else status,
-        start=f"{d_from}T00:00:00Z", end=f"{d_to}T23:59:59Z", limit=n, order=order,
-    )
+    kw = {
+        "control_id": None if control == "(any)" else control,
+        "project": None if project == "(any)" else project,
+        "resource_type": None if rtype == "(any)" else rtype,
+        "assessment": None if status == "(any)" else status,
+        "start": f"{d_from}T00:00:00Z", "end": f"{d_to}T23:59:59Z", "limit": n, "order": order,
+    }
     sql_text = data.sample_sql_text(
         config, control_id=kw["control_id"], project=kw["project"],
         resource_type=kw["resource_type"], assessment=kw["assessment"],
@@ -99,7 +99,7 @@ def render(config: Config, records: list[dict]) -> None:
         st.success("Every sampled record re-performed: recomputed SHA-256 == stored hash.")
 
     # ---- COMPLETENESS ----
-    latest = sorted({c["run_id"] for c in candidates})[-1]
+    latest = max({c["run_id"] for c in candidates})
     recon = data.load_run_object(config, latest, "reconciliation")
     st.markdown("#### Completeness", help=_COMPLETENESS_HELP)
     if not recon:

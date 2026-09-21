@@ -241,4 +241,4 @@ def alert_transitions(
             headers={"Content-Type": "application/json; charset=UTF-8"},
             method="POST",
         )
-        urllib.request.urlopen(req)  # noqa: S310 — fixed Chat webhook URL
+        urllib.request.urlopen(req)

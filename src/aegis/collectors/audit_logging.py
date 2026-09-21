@@ -10,7 +10,7 @@ the module imports without the SDKs (CI/unit tests run on pytest only).
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from aegis.config import Config
 from aegis.schema import EvidenceRecord, Resource, record_hash
@@ -48,7 +48,7 @@ _REQUIRED_DETECTIVE_RULES = [
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def _make(

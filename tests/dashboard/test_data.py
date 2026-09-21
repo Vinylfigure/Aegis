@@ -8,7 +8,7 @@ ACTUALLY re-performs the SHA-256 rather than trusting the stored value.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from aegis.config import Config
 from aegis.dashboard import data
@@ -47,7 +47,7 @@ def test_object_key_matches_store_object_path():
 
 
 def test_build_grid_flags_stale_and_transition_and_sorts():
-    now = datetime(2026, 6, 14, 12, 0, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 6, 14, 12, 0, 0, tzinfo=UTC)
     rows = [
         {"control_id": "CP-9(2)", "project": "p", "region": "r", "resource_id": "db1",
          "assessment": "UNKNOWN", "collected_at": "2026-06-14T11:59:00Z", "record_hash": "h"},
@@ -223,7 +223,7 @@ def test_audit_events_parses_principal_method_timestamp():
 
 
 def test_is_stale():
-    now = datetime(2026, 6, 15, 12, 0, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 6, 15, 12, 0, 0, tzinfo=UTC)
     assert data.is_stale("2026-06-14T00:00:00Z", now) is True       # ~36h old
     assert data.is_stale("2026-06-15T10:00:00Z", now) is False      # 2h old
     assert data.is_stale("garbage", now) is False                   # unparseable → not hidden

@@ -66,7 +66,7 @@ class EvidenceRecord:
     schema_version: str = SCHEMA_VERSION
     record_hash: str = ""
 
-    def stamped(self) -> "EvidenceRecord":
+    def stamped(self) -> EvidenceRecord:
         """Return a copy with `record_hash` computed (write-time stamping)."""
         return replace(
             self,

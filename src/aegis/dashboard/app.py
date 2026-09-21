@@ -8,7 +8,7 @@ cached (every audit pull re-performs the SHA-256 live).
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import streamlit as st
 
@@ -62,8 +62,8 @@ def _age_seconds(ts: str | None) -> float | None:
     if not ts:
         return None
     try:
-        return (datetime.now(timezone.utc)
-                - datetime.fromisoformat(ts.replace("Z", "+00:00"))).total_seconds()
+        return (datetime.now(UTC)
+                - datetime.fromisoformat(ts)).total_seconds()
     except (ValueError, AttributeError):
         return None
 
