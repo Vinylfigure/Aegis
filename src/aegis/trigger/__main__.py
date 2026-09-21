@@ -24,7 +24,7 @@ def _settings() -> tuple[str, str, str, int]:
 
 
 class _Handler(BaseHTTPRequestHandler):
-    def do_POST(self) -> None:  # noqa: N802 — http.server API
+    def do_POST(self) -> None:
         length = int(self.headers.get("Content-Length", 0) or 0)
         raw = self.rfile.read(length) if length else b"{}"
         try:
@@ -40,7 +40,7 @@ class _Handler(BaseHTTPRequestHandler):
         print(f"[aegis-trigger] {json.dumps(result, sort_keys=True)}")
         self._respond(result)
 
-    def do_GET(self) -> None:  # noqa: N802 — Cloud Run health probe
+    def do_GET(self) -> None:
         self._respond({"status": "ok"})
 
     def _respond(self, payload: dict) -> None:

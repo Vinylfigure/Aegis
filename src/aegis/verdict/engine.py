@@ -14,7 +14,7 @@ table, which doubles as the deterministic test suite (`tests/verdict/`).
 
 from __future__ import annotations
 
-from typing import Callable
+from collections.abc import Callable
 
 # (assessment, reason)
 Verdict = tuple[str, str]
@@ -164,10 +164,7 @@ def _is_system_principal(member: str) -> bool:
         email = member.split(":", 1)[1]
         if email.endswith(".gserviceaccount.com") and (
             # Google-managed service agents: service-<n>@gcp-sa-*, *@cloudservices, *@system
-            email.startswith("service-")
-            or "gcp-sa-" in email
-            or email.endswith("@cloudservices.gserviceaccount.com")
-            or email.endswith("@system.gserviceaccount.com")
+            email.startswith("service-") or "gcp-sa-" in email or email.endswith(("@cloudservices.gserviceaccount.com", "@system.gserviceaccount.com"))
         ):
             return True
     return False

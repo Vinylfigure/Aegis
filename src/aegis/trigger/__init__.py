@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import base64
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from aegis.discovery import C1_ASSET_TYPES
 
@@ -160,7 +160,7 @@ def handle(
         return {"status": "ignored", "reason": f"asset type not enrolled: "
                 f"{asset.get('assetType') or asset.get('asset_type')}"}
 
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     if jobs_client is None or executions_client is None:
         j, e = make_clients()
         jobs_client = jobs_client or j

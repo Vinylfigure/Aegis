@@ -18,7 +18,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
-    "ruff>=0.5",
+    "ruff==0.16.8",
     "jsonschema>=4.0",  # optional: validate the OSCAL stretch artifact vs usnistgov schema (CI)
 ]
 dashboard = [

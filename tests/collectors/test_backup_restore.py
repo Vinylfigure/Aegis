@@ -5,6 +5,8 @@ record, a backups.list API error, and a per-instance processing error must all
 become UNKNOWN records — never a synthesized PASS.
 """
 
+from datetime import UTC
+
 from aegis.collectors.backup_restore import _collect_sql, _restore_record, collect
 from aegis.config import Config
 
@@ -65,7 +67,7 @@ class _FakeSql:
     def instances(self):
         return _Instances(self._items)
 
-    def backupRuns(self):  # noqa: N802 — mirrors the sqladmin v1beta4 collection name
+    def backupRuns(self):
         return _BackupRuns(self._runs)
 
 
@@ -75,9 +77,9 @@ def test_compliant_sql_instance_enrolls_pass():
                 "enabled": True, "pointInTimeRecoveryEnabled": True,
                 "backupRetentionSettings": {"retainedBackups": 7}}}}
     recs = _collect_sql(CFG, "run1", _FakeSql([inst]))
-    enroll = [r for r in recs if r.raw_observation.get("type") == "sqladmin.Instance"][0]
+    enroll = next(r for r in recs if r.raw_observation.get("type") == "sqladmin.Instance")
     assert enroll.assessment == "PASS"
-    retention = [r for r in recs if "retained_backups" in r.raw_observation][0]
+    retention = next(r for r in recs if "retained_backups" in r.raw_observation)
     assert retention.assessment == "PASS"  # 7 >= 3
 
 
@@ -91,16 +93,16 @@ def test_sql_instance_processing_error_is_unknown():
 def test_sql_freshness_uses_backup_runs_not_attribute_error():
     # Regression: sql.backups().list raised AttributeError on the deployed job.
     # With a recent successful backupRun, freshness must read PASS (within RPO), not UNKNOWN.
-    from datetime import datetime, timezone
+    from datetime import datetime
 
-    recent = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    recent = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     inst = {"name": "db", "region": "europe-west1",
             "settings": {"backupConfiguration": {
                 "enabled": True, "pointInTimeRecoveryEnabled": False,
                 "backupRetentionSettings": {"retainedBackups": 7}}}}
     runs = [{"status": "SUCCESSFUL", "endTime": recent}]
     recs = _collect_sql(CFG, "run1", _FakeSql([inst], backup_runs=runs))
-    fresh = [r for r in recs if r.source_endpoint == "sqladmin.backups.list"][0]
+    fresh = next(r for r in recs if r.source_endpoint == "sqladmin.backups.list")
     assert fresh.assessment == "PASS", fresh.raw_observation
 
 
@@ -111,7 +113,7 @@ class _Disks:
     def __init__(self, agg):
         self._agg = agg
 
-    def aggregatedList(self, project):  # noqa: N802 — mirrors compute API name
+    def aggregatedList(self, project):
         return _Resp({"items": self._agg})
 
 
@@ -119,7 +121,7 @@ class _ResourcePolicies:
     def __init__(self, policy):
         self._policy = policy
 
-    def get(self, project, region, resourcePolicy):  # noqa: N803 — API kw name
+    def get(self, project, region, resourcePolicy):
         return _Resp(self._policy)
 
 
@@ -138,7 +140,7 @@ class _FakeCompute:
     def disks(self):
         return _Disks(self._agg)
 
-    def resourcePolicies(self):  # noqa: N802 — mirrors compute API name
+    def resourcePolicies(self):
         return _ResourcePolicies(self._policy)
 
     def snapshots(self):
@@ -152,7 +154,7 @@ _POLICY_URL = (
 
 
 def test_scheduled_disk_resolves_policy_to_cp9_pass():
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from aegis.collectors.backup_restore import _collect_disks
 
@@ -162,15 +164,15 @@ def test_scheduled_disk_resolves_policy_to_cp9_pass():
     policy = {"snapshotSchedulePolicy": {
         "retentionPolicy": {"maxRetentionDays": 7},
         "schedule": {"dailySchedule": {"daysInCycle": 1}}}}
-    fresh_ts = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    fresh_ts = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     snaps = [{"sourceDisk": ".../disks/aegis-disk-demo", "creationTimestamp": fresh_ts,
               "status": "READY"}]
     recs = _collect_disks(CFG, "run1", _FakeCompute(agg, policy, snaps))
 
-    cp9 = [r for r in recs if r.source_endpoint == "compute.resourcePolicies.get"][0]
+    cp9 = next(r for r in recs if r.source_endpoint == "compute.resourcePolicies.get")
     assert cp9.assessment == "PASS"  # 7 copies >= 3, online, daily
     assert cp9.raw_observation["retained_copies"] == 7
-    freshness = [r for r in recs if r.source_endpoint == "compute.snapshots.list"][0]
+    freshness = next(r for r in recs if r.source_endpoint == "compute.snapshots.list")
     assert freshness.assessment == "PASS"  # snapshot age within RPO
 
 
@@ -180,9 +182,9 @@ def test_unscheduled_disk_is_finding_and_cp9_fail():
     agg = {"zones/europe-west1-b": {"disks": [
         {"name": "naked-disk", "zone": "zones/europe-west1-b"}]}}
     recs = _collect_disks(CFG, "run1", _FakeCompute(agg))
-    enroll = [r for r in recs if r.raw_observation.get("type") == "compute.Disk"][0]
+    enroll = next(r for r in recs if r.raw_observation.get("type") == "compute.Disk")
     assert enroll.assessment == "FINDING"  # backup-eligible, no schedule
-    cp9 = [r for r in recs if r.source_endpoint == "compute.resourcePolicies.get"][0]
+    cp9 = next(r for r in recs if r.source_endpoint == "compute.resourcePolicies.get")
     assert cp9.assessment == "FAIL"
 
 
@@ -190,17 +192,17 @@ def test_unreadable_snapshot_policy_is_unknown():
     from aegis.collectors.backup_restore import _collect_disks
 
     class _BoomPolicies:
-        def get(self, project, region, resourcePolicy):  # noqa: N803
+        def get(self, project, region, resourcePolicy):
             raise RuntimeError("403")
 
     class _Compute(_FakeCompute):
-        def resourcePolicies(self):  # noqa: N802
+        def resourcePolicies(self):
             return _BoomPolicies()
 
     agg = {"zones/europe-west1-b": {"disks": [
         {"name": "d", "zone": "zones/europe-west1-b", "resourcePolicies": [_POLICY_URL]}]}}
     recs = _collect_disks(CFG, "run1", _Compute(agg))
-    cp9 = [r for r in recs if r.source_endpoint == "compute.resourcePolicies.get"][0]
+    cp9 = next(r for r in recs if r.source_endpoint == "compute.resourcePolicies.get")
     assert cp9.assessment == "UNKNOWN"  # loss of visibility on copy count → never PASS
 
 
@@ -225,7 +227,7 @@ def test_disk_encryption_cp9_8_cmek_pass():
         {"name": "cmek-disk", "zone": "zones/europe-west1-b",
          "diskEncryptionKey": {"kmsKeyName": "projects/p/locations/eu/keyRings/k/cryptoKeys/c"}}]}}
     recs = _collect_disks(CFG, "run1", _FakeCompute(agg))
-    enc = [r for r in recs if r.control_id == "CP-9(8)"][0]
+    enc = next(r for r in recs if r.control_id == "CP-9(8)")
     assert enc.assessment == "PASS"
     assert enc.raw_observation["kms"] == "customer-managed"
 

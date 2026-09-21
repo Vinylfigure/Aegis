@@ -10,6 +10,8 @@ All reads use fake GCP clients (no network). The key invariants:
   * Collector 2 SQL/disk records are produced per project; CP-9(2) restore stays single.
 """
 
+from typing import ClassVar
+
 from aegis.collectors import audit_logging, backup_restore
 from aegis.config import Config
 
@@ -43,7 +45,7 @@ class _Crm:
         outer = self
 
         class _P:
-            def getIamPolicy(self, resource, body):  # noqa: N802 — mirrors CRM method
+            def getIamPolicy(self, resource, body):
                 if outer._boom and resource == outer._boom:
                     raise RuntimeError(f"403 on {resource}")
                 return _Resp({"auditConfigs": [
@@ -84,7 +86,7 @@ class _Storage:
 
 class _Sink:
     include_children = True
-    exclusions = []
+    exclusions: ClassVar[list] = []
     destination = "storage.googleapis.com/aegis-central-logs-host"
 
 
@@ -148,7 +150,7 @@ class _CrmLogTypes:
         outer = self
 
         class _P:
-            def getIamPolicy(self, resource, body):  # noqa: N802 — mirrors CRM method
+            def getIamPolicy(self, resource, body):
                 types = outer._by_project.get(resource, ["ADMIN_READ"])
                 return _Resp({"auditConfigs": [
                     {"service": "allServices",
@@ -228,14 +230,14 @@ class _FakeSql:
     def instances(self):
         return _SqlInstances(self._by_project)
 
-    def backupRuns(self):  # noqa: N802 — mirrors sqladmin v1beta4 collection
+    def backupRuns(self):
         return _BackupRuns()
 
 
 class _FakeCompute:
     def disks(self):
         class _D:
-            def aggregatedList(self, project):  # noqa: N802 — mirrors compute API
+            def aggregatedList(self, project):
                 return _Resp({"items": {}})
 
         return _D()

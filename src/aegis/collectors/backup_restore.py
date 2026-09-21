@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from aegis.config import Config
 from aegis.schema import EvidenceRecord, Resource
@@ -36,7 +36,7 @@ def _short_name(asset_name: str | None) -> str:
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def _err(exc: Exception) -> dict:
@@ -95,8 +95,8 @@ def _latest_backup_age_h(sql, project: str, instance: str):
     if not done:
         return None
     latest = max(done, key=lambda b: b["endTime"])
-    end = datetime.fromisoformat(latest["endTime"].replace("Z", "+00:00"))
-    return (datetime.now(timezone.utc) - end).total_seconds() / 3600.0
+    end = datetime.fromisoformat(latest["endTime"])
+    return (datetime.now(UTC) - end).total_seconds() / 3600.0
 
 
 def _collect_sql(config, run_id, sql, name_filter: str = "",
@@ -231,10 +231,10 @@ def _snapshot_age_index(compute, project: str):
         name = src.rsplit("/", 1)[-1] if src else ""
         if not name or not ts:
             continue
-        when = datetime.fromisoformat(ts).astimezone(timezone.utc)
+        when = datetime.fromisoformat(ts).astimezone(UTC)
         if name not in newest or when > newest[name]:
             newest[name] = when
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return {n: (now - w).total_seconds() / 3600.0 for n, w in newest.items()}, None
 
 

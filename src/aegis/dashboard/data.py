@@ -60,7 +60,7 @@ def object_key(row: dict) -> str:
 
 def _age_seconds(collected_at: str, now: datetime) -> float | None:
     try:
-        ts = datetime.fromisoformat(collected_at.replace("Z", "+00:00"))
+        ts = datetime.fromisoformat(collected_at)
         return (now - ts).total_seconds()
     except (ValueError, AttributeError):
         return None
@@ -183,9 +183,9 @@ def is_stale(collected_at: str, reference: str | datetime,
     regardless of how long ago the last collection ran.
     """
     try:
-        ts = datetime.fromisoformat(collected_at.replace("Z", "+00:00"))
+        ts = datetime.fromisoformat(collected_at)
         ref = reference if isinstance(reference, datetime) else \
-            datetime.fromisoformat(str(reference).replace("Z", "+00:00"))
+            datetime.fromisoformat(str(reference))
         return (ref - ts).total_seconds() > window
     except (ValueError, AttributeError):
         return False  # unparseable → don't hide it

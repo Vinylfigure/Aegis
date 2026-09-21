@@ -12,7 +12,7 @@ import json
 import os
 import uuid
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from aegis.alerting import alert_transitions, compute_transitions
 from aegis.collectors import audit_logging, backup_restore
@@ -36,7 +36,7 @@ from aegis.schema import EvidenceRecord, canonical_json
 
 def new_run_id() -> str:
     """Timestamped, collision-resistant run id, e.g. 2026-06-13T03:00:00Z-7f3a."""
-    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ts = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     return f"{ts}-{uuid.uuid4().hex[:4]}"
 
 

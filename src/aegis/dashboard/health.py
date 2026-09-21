@@ -10,7 +10,7 @@ Stale (out-of-scope) evidence is hidden by default. Drill-downs are lazy.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import streamlit as st
 
@@ -52,7 +52,7 @@ def _dur(streak_start: str | None, now: datetime) -> str:
     if not streak_start:
         return "—"
     try:
-        return _age_str((now - datetime.fromisoformat(streak_start.replace("Z", "+00:00")))
+        return _age_str((now - datetime.fromisoformat(streak_start))
                         .total_seconds())
     except (ValueError, AttributeError):
         return "—"
@@ -69,7 +69,7 @@ def render(config: Config, records: list[dict], run_recon: dict | None,
         st.info("No evidence indexed yet. Run the collector, then refresh.")
         return
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     # ---- filters ----
     r1 = st.columns([2, 1.2, 1.4, 1.4])
